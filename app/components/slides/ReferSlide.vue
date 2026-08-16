@@ -8,15 +8,15 @@ defineProps<{
 </script>
 
 <template>
-  <div class="relative w-full h-32 rounded-2xl bg-[#DCEAFB] overflow-hidden flex items-center justify-between">
-    <div class="flex flex-col gap-1 pl-6 pr-2 max-w-[60%]">
-      <h3 class="text-lg font-bold text-[#1F2937]">
+  <div class="relative w-full min-h-28 rounded-2xl bg-[#DCEAFB] overflow-hidden flex items-center justify-between">
+    <div class="flex flex-col gap-1 p-4 max-w-[65%]">
+      <h3 class="text-md font-semibold text-[#4D5155]">
         {{ title }}
       </h3>
       <p class="text-sm text-[#4D5155] leading-snug">
         {{ description }}
       </p>
     </div>
-    <img :src="image" class="h-full w-auto object-cover shrink-0" loading="lazy" :alt="title">
+    <img :src="image" class="absolute h-full w-auto object-cover shrink-0 right-4 sm:right-8 md:right-16" loading="lazy" :alt="title">
   </div>
 </template>
