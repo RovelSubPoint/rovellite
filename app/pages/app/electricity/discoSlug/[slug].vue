@@ -56,8 +56,30 @@ const state = reactive<Partial<Schema>>({
   phoneNumber: '',
 })
 
-function onSubmit(event: FormSubmitEvent<Schema>) {
+async function onSubmit(event: FormSubmitEvent<Schema>) {
   console.warn('Form submitted with values:', event.data)
+
+  const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
+    method: 'POST',
+    body: {
+      customerId: event.data.meterNumber,
+        productName: event.data.package,
+        billerSlug: route.params.slug,
+    },
+  })
+
+  if (error.value) {
+    toast.add({
+      title: 'Failed to run customer enquiry',
+    })
+    console.warn(error.value)
+  }
+  else if (data.value) {
+    console.warn(data.value)
+    toast.add({
+      title: `${data.value} has been successfully added to your cart for`,
+    })
+  }
   toast.add({
     title: 'Form Submitted',
     description: `Package Selected: ${event.data.package}, Meter Number: ${event.data.meterNumber}, Amount: ${event.data.amount}`,

@@ -40,8 +40,6 @@ const formSchema = z.object({
     .string(),
   decoderNumber: z.string()
     .regex(/^\d{11}$/, 'Enter a valid 11-digit meter number'),
-  phoneNumber: z.string()
-    .min(1, 'Phone Number is required'),
   price: z.string()
     .min(3),
 })
@@ -52,7 +50,6 @@ type Schema = z.output<typeof formSchema>
 const state = reactive<Partial<Schema>>({
   plan: '',
   decoderNumber: '',
-  phoneNumber: '',
   price: '',
 })
 
@@ -70,13 +67,14 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
 
     if (error.value) {
       toast.add({
-        title: 'Failed to create account number',
+        title: 'Failed to run customer enquiry',
       })
       console.warn(error.value)
     }
     else if (data.value) {
+      console.warn(data.value)
       toast.add({
-        title: 'Succesfully ran customer enquiry',
+        title: 'Successfully ran customer enquiry',
       })
     }
   }
@@ -85,7 +83,6 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
   }
   finally {
     state.decoderNumber = ''
-    state.phoneNumber = ''
     state.plan = ''
     state.price = ''
     loadspinner.value = false
@@ -108,6 +105,8 @@ const selectPlan = computed(() => {
 
 function cart() {
   const selectedPlanDetails = selectPlan.value.find(plan => plan.name === state.plan)
+
+  
   addToCart({
     productName: selectedPlanDetails?.name ?? '',
     productId: selectedPlanDetails?.id ?? 0,
@@ -172,10 +171,6 @@ function cart() {
 
               <UFormField class="w-full" name="decoderNumber">
                 <UInput v-model="state.decoderNumber" placeholder="Decoder Number" size="xl" class="w-full placeholder:text-[#4D5155]" />
-              </UFormField>
-
-              <UFormField class="w-full" name="phoneNumber">
-                <UInput v-model="state.phoneNumber" placeholder="Phone Number" size="xl" class="w-full placeholder:text-[#4D5155]" />
               </UFormField>
 
               <UFormField class="w-full" name="price">
