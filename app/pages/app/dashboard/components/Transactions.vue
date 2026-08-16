@@ -36,12 +36,12 @@ const columnFilters = ref<{ id: string, value: unknown }[]>([])
 const columns: TableColumn<trx>[] = [
   {
     accessorKey: 'id',
-    header: 'Id',
+    header: 'Transaction ID',
     cell: ({ row }) => `#${row.getValue('id')}`,
-    size: 100,
+    size: 120,
     meta: {
       class: {
-        td: '',
+        td: 'truncate max-w-[120px]',
         th: '',
       },
     },
@@ -49,27 +49,47 @@ const columns: TableColumn<trx>[] = [
   {
     accessorKey: 'description',
     header: 'Service',
-  },
-  {
-    accessorKey: 'amount',
-    header: 'Amount',
-    cell: ({ row }) => {
-      const amount = Number.parseFloat(row.getValue('amount'))
-      return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'NGN',
-      }).format(amount)
+    size: 150,
+    meta: {
+      class: {
+        td: 'truncate max-w-[150px]',
+        th: '',
+      },
     },
   },
+  {
+  accessorKey: 'amount',
+  header: 'Amount',
+  cell: ({ row }) => {
+    const amount = Number(row.getValue('amount') || 0)
+    const formatted = `₦${new Intl.NumberFormat('en-US', {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount)}`
+    return h('span', { class: 'text-[#1177FE] font-medium text-base' }, formatted)
+  },
+},
   {
     accessorKey: 'number',
     header: 'Number',
   },
   {
-    accessorKey: 'status',
-    header: 'Status',
-    filterFn: (row, columnId, filterValue) => row.getValue(columnId) === filterValue,
+  accessorKey: 'status',
+  header: 'Status',
+  filterFn: (row, columnId, filterValue) => row.getValue(columnId) === filterValue,
+  cell: ({ row }) => {
+    const status = row.getValue('status') as string | null
+    const normalized = status?.toLowerCase()
+
+    const colorClass = normalized === 'success'
+      ? 'text-[#1CB452]'
+      : normalized === 'failed'
+        ? 'text-[#EF4444]'
+        : 'text-[#F59E0B]'
+
+    return h('p', { class: `text-sm font-medium ${colorClass}` }, status || 'Pending')
   },
+},
   {
     accessorKey: 'type',
     header: 'Method',
@@ -82,9 +102,7 @@ const columns: TableColumn<trx>[] = [
       return new Date(row.getValue('created_at')).toLocaleString('en-US', {
         day: 'numeric',
         month: 'short',
-        year: 'numeric',
         hour: '2-digit',
-        minute: '2-digit',
         hour12: true,
       })
     },
@@ -94,13 +112,13 @@ const columns: TableColumn<trx>[] = [
 
 <template>
   <div>
-    <!-- end mobile transaction table -->
+    <!-- Start mobile transaction table -->
     <section class="md:hidden space-y-2">
       <template v-if="transactions.length">
         <div
           v-for="transaction in transactions"
           :key="transaction.id"
-          class="flex justify-between items-center pb-2 border-b border-gray-200"
+          class="flex gap-4 justify-between items-center pb-2 border-b border-gray-200"
         >
           <div class="min-w-0">
             <h3 class="text-gray-900 font-semibold text-base truncate">
@@ -110,7 +128,6 @@ const columns: TableColumn<trx>[] = [
               {{ new Date(transaction.created_at).toLocaleString('en-US', {
                 day: 'numeric',
                 month: 'short',
-                year: 'numeric',
                 hour: '2-digit',
                 minute: '2-digit',
                 hour12: true,
@@ -120,14 +137,18 @@ const columns: TableColumn<trx>[] = [
 
           <div class="flex flex-col items-end text-right">
             <span class="text-[#1177FE] font-medium text-base">
-              {{ new Intl.NumberFormat('en-US', {
+              <!-- {{ new Intl.NumberFormat('en-US', {
                 style: 'currency',
                 currency: 'NGN',
+              }).format(Number(transaction.amount || 0)) }} -->
+              ₦{{ new Intl.NumberFormat('en-US', {
+                minimumFractionDigits: 2,
+                maximumFractionDigits: 2,
               }).format(Number(transaction.amount || 0)) }}
             </span>
             <p
               class="text-sm font-medium mt-1"
-              :class="transaction.status?.toLowerCase() === 'successful' ? 'text-[#1CB452]' : transaction.status?.toLowerCase() === 'failed' ? 'text-[#EF4444]' : 'text-[#F59E0B]'"
+              :class="transaction.status?.toLowerCase() === 'success' ? 'text-[#1CB452]' : transaction.status?.toLowerCase() === 'failed' ? 'text-[#EF4444]' : 'text-[#F59E0B]'"
             >
               {{ transaction.status || 'Pending' }}
             </p>
