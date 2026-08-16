@@ -63,8 +63,8 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
     method: 'POST',
     body: {
       customerId: event.data.meterNumber,
-        productName: event.data.package,
-        billerSlug: route.params.slug,
+      productName: event.data.package,
+      billerSlug: route.params.slug,
     },
   })
 

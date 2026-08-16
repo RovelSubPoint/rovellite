@@ -58,38 +58,38 @@ const columns: TableColumn<trx>[] = [
     },
   },
   {
-  accessorKey: 'amount',
-  header: 'Amount',
-  cell: ({ row }) => {
-    const amount = Number(row.getValue('amount') || 0)
-    const formatted = `₦${new Intl.NumberFormat('en-US', {
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(amount)}`
-    return h('span', { class: 'text-[#1177FE] font-medium text-base' }, formatted)
+    accessorKey: 'amount',
+    header: 'Amount',
+    cell: ({ row }) => {
+      const amount = Number(row.getValue('amount') || 0)
+      const formatted = `₦${new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(amount)}`
+      return h('span', { class: 'text-[#1177FE] font-medium text-base' }, formatted)
+    },
   },
-},
   {
     accessorKey: 'number',
     header: 'Number',
   },
   {
-  accessorKey: 'status',
-  header: 'Status',
-  filterFn: (row, columnId, filterValue) => row.getValue(columnId) === filterValue,
-  cell: ({ row }) => {
-    const status = row.getValue('status') as string | null
-    const normalized = status?.toLowerCase()
+    accessorKey: 'status',
+    header: 'Status',
+    filterFn: (row, columnId, filterValue) => row.getValue(columnId) === filterValue,
+    cell: ({ row }) => {
+      const status = row.getValue('status') as string | null
+      const normalized = status?.toLowerCase()
 
-    const colorClass = normalized === 'success'
-      ? 'text-[#1CB452]'
-      : normalized === 'failed'
-        ? 'text-[#EF4444]'
-        : 'text-[#F59E0B]'
+      const colorClass = normalized === 'success'
+        ? 'text-[#1CB452]'
+        : normalized === 'failed'
+          ? 'text-[#EF4444]'
+          : 'text-[#F59E0B]'
 
-    return h('p', { class: `text-sm font-medium ${colorClass}` }, status || 'Pending')
+      return h('p', { class: `text-sm font-medium ${colorClass}` }, status || 'Pending')
+    },
   },
-},
   {
     accessorKey: 'type',
     header: 'Method',

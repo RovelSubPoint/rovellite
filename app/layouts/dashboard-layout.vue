@@ -170,12 +170,14 @@ const firstName = parts[0]
                   <span class="hidden sm:inline font-semibold text-[16px] tracking-[2%]">My Cart</span>
                 </UButton>
               </UChip>
-             
-              <UPopover v-model:open="open" :content="{
-      align: 'end',
-      side: 'bottom',
-      sideOffset: 8
-    }">
+
+              <UPopover
+                v-model:open="open" :content="{
+                  align: 'end',
+                  side: 'bottom',
+                  sideOffset: 8,
+                }"
+              >
                 <UButton
                   :avatar="{
                     // src: store.userProfile?.avatar_url,
@@ -226,7 +228,7 @@ const firstName = parts[0]
                 </template>
               </UPopover>
             </div>
-            </template>
+          </template>
         </UDashboardNavbar>
       </template>
 

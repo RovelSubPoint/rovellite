@@ -106,7 +106,6 @@ const selectPlan = computed(() => {
 function cart() {
   const selectedPlanDetails = selectPlan.value.find(plan => plan.name === state.plan)
 
-  
   addToCart({
     productName: selectedPlanDetails?.name ?? '',
     productId: selectedPlanDetails?.id ?? 0,
