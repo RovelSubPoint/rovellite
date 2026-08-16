@@ -69,14 +69,11 @@ const items: NavigationMenuItem[] = [{
   icon: '/images/icons/transactions.svg',
   to: '/app/transactions',
   active: route.path.startsWith('/app/transactions'),
-}, {
-  label: 'Settings',
-  icon: '/images/icons/settings.svg',
-  to: '/app/settings',
-  active: route.path.startsWith('/app/settings'),
 }]
 
+const open = ref(false)
 const loading = ref(false)
+
 async function logOut() {
   loading.value = true
   try {
@@ -84,6 +81,7 @@ async function logOut() {
     if (!result.success) {
       throw new Error('Logout failed')
     }
+    open.value = false
     navigateTo('/login')
   }
   catch {
@@ -151,7 +149,7 @@ const firstName = parts[0]
       </template>
 
       <template #footer="{ collapsed }">
-        <UButton :label="collapsed ? undefined : 'Log Out'" icon="i-lucide-log-out" variant="ghost" :loading :ui="{ label: 'text-[18px]', leadingIcon: 'text-[#676A6D]' }" class="w-full gap-2 text-sm font-medium text-gray-700" @click="logOut" />
+        <UButton :label="collapsed ? undefined : 'Log Out'" icon="i-lucide-log-out" color="error" variant="ghost" :loading :ui="{ label: 'text-[18px]', leadingIcon: 'text-[#676A6D]' }" class="w-full gap-2 text-sm font-medium text-gray-700" @click="logOut" />
       </template>
     </UDashboardSidebar>
     <UDashboardPanel resizable class="font-poppins">
@@ -172,16 +170,63 @@ const firstName = parts[0]
                   <span class="hidden sm:inline font-semibold text-[16px] tracking-[2%]">My Cart</span>
                 </UButton>
               </UChip>
-              <UUser
-                :avatar="{
-                  // src: store.userProfile?.avatar_url,
-                  loading: 'lazy',
-                  icon: 'i-lucide-image',
-                }"
-                :ui="{ avatar: 'border border-primary' }"
-              />
+             
+              <UPopover v-model:open="open" :content="{
+      align: 'end',
+      side: 'bottom',
+      sideOffset: 8
+    }">
+                <UButton
+                  :avatar="{
+                    // src: store.userProfile?.avatar_url,
+                    loading: 'lazy',
+                    icon: 'i-lucide-image',
+                    size: 'md',
+                  }"
+                  size="md"
+                  class="p-0 rounded-full size-8 justify-center"
+                />
+
+                <template #content>
+                  <div class="w-56 p-4 flex flex-col gap-3 bg-default rounded-sm">
+                    <div class="flex items-center gap-2">
+                      <UAvatar icon="i-lucide-image" size="md" class="border border-primary" />
+                      <div class="flex flex-col min-w-0">
+                        <span class="text-sm font-medium truncate">{{ store.userProfile?.full_name }}</span>
+                        <span class="text-xs text-muted truncate">{{ store.userProfile?.email }}</span>
+                      </div>
+                    </div>
+
+                    <USeparator />
+
+                    <UButton
+                      label="Settings"
+                      to="/app/settings"
+                      icon="i-lucide-cog"
+                      color="neutral"
+                      variant="ghost"
+                      block
+                      class="justify-start"
+                      @click="open = false"
+                    />
+
+                    <USeparator />
+
+                    <UButton
+                      label="Sign out"
+                      icon="i-lucide-log-out"
+                      color="error"
+                      variant="ghost"
+                      :loading
+                      block
+                      class="justify-start"
+                      @click="logOut"
+                    />
+                  </div>
+                </template>
+              </UPopover>
             </div>
-          </template>
+            </template>
         </UDashboardNavbar>
       </template>
 
