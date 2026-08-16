@@ -16,7 +16,7 @@ definePageMeta({
 const items = [{
   label: 'Data',
   icon: '/images/dashboard/data.svg',
-  to: '/app/dataInternet',
+  to: '/app/data',
 }, {
   label: 'Airtime',
   icon: '/images/dashboard/airtime.svg',

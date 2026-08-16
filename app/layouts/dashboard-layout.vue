@@ -20,10 +20,10 @@ const items: NavigationMenuItem[] = [{
   to: '/app/dashboard',
   // active: route.path.startsWith()
 }, {
-  label: 'Data/Internet',
+  label: 'Data',
   icon: '/images/icons/data.svg',
-  to: '/app/dataInternet',
-  active: route.path.startsWith('/app/dataInternet'),
+  to: '/app/data',
+  active: route.path.startsWith('/app/data'),
 }, {
   label: 'Airtime',
   icon: '/images/icons/airtime.svg',
