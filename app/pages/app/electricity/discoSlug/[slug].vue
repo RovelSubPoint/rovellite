@@ -35,11 +35,20 @@ const { data: discoSlug, error: fetcherror, refresh, status } = await useLazyFet
 // }
 
 // form validation schema w/ zod
+// const formSchema = z.object({
+//   package: z
+//     .string(),
+//   meterNumber: z.string()
+//     .regex(/^\d{11}$/, 'Enter a valid 11-digit meter number'),
+//   amount: z.string()
+//     .min(1, 'Amount is required.'),
+//   phoneNumber: z.string()
+//     .min(10, 'Phone number must be at least 10 digits.'),
+// })
 const formSchema = z.object({
   package: z
     .string(),
-  meterNumber: z.string()
-    .regex(/^\d{11}$/, 'Enter a valid 11-digit meter number'),
+  meterNumber: z.string(),
   amount: z.string()
     .min(1, 'Amount is required.'),
   phoneNumber: z.string()

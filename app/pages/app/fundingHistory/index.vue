@@ -64,26 +64,36 @@ const columns: TableColumn<trx>[] = [
   {
     accessorKey: 'reference',
     header: 'Refrence',
+    cell: ({ row }) => `${row.getValue('reference')}`,
+    size: 120,
     meta: {
       class: {
-        th: 'hidden md:table-cell',
-        td: 'hidden md:table-cell',
+        td: 'truncate max-w-[120px]',
+        th: '',
       },
     },
   },
   {
     accessorKey: 'description',
     header: 'Description',
+    size: 120,
+    meta: {
+      class: {
+        td: 'truncate max-w-[120px]',
+        th: '',
+      },
+    },
   },
   {
     accessorKey: 'amount',
     header: 'Amount',
     cell: ({ row }) => {
-      const amount = Number.parseFloat(row.getValue('amount'))
-      return new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'NGN',
-      }).format(amount)
+      const amount = Number(row.getValue('amount') || 0)
+      const formatted = `₦${new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(amount)}`
+      return h('span', { class: 'text-[#1177FE] font-medium text-base' }, formatted)
     },
   },
   {
@@ -106,7 +116,7 @@ const columns: TableColumn<trx>[] = [
   },
   {
     accessorKey: 'type',
-    header: 'Payment Method',
+    header: 'Type',
     meta: {
       class: {
         th: 'text-nowrap hidden md:table-cell',

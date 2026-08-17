@@ -294,7 +294,7 @@ async function submitBvn() {
     </section>
 
     <section class="mt-4 rounded-[20px] bg-white p-3 py-4 sm:px-6 ">
-      <h2 class="text-[#4D5155] mb-2.5 tracking-[2%] text-[20px] font-bold">
+      <h2 class="text-[#4D5155] mb-2.5 tracking-[2%] text-[16px] md:text-[20px] font-semibold md:font-bold">
         Recent Transactions
       </h2>
       <Transactions />

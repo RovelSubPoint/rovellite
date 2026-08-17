@@ -121,7 +121,7 @@ const columns: TableColumn<trx>[] = [
           class="flex gap-4 justify-between items-center pb-2 border-b border-gray-200"
         >
           <div class="min-w-0">
-            <h3 class="text-gray-900 font-semibold text-base truncate">
+            <h3 class="text-[#4D5155] font-semibold text-base truncate">
               {{ transaction.description || 'Transaction' }}
             </h3>
             <p class="text-gray-500 text-sm mt-1">

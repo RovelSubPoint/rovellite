@@ -156,22 +156,39 @@ const transactions = computed<Transaction[]>(() => {
 
 const columns: TableColumn<Transaction>[] = [
   {
-    accessorKey: 'id',
-    header: '#',
-    cell: ({ row }) => `#${row.getValue('id')}`,
+    accessorKey: 'reference',
+    header: 'Reference',
+    cell: ({ row }) => `${row.getValue('reference')}`,
+    size: 120,
+    meta: {
+      class: {
+        td: 'truncate max-w-[120px]',
+        th: '',
+      },
+    },
   },
   {
     accessorKey: 'description',
     header: 'Description',
+    size: 150,
+    meta: {
+      class: {
+        td: 'truncate max-w-[150px]',
+        th: '',
+      },
+    },
   },
   {
     accessorKey: 'amount',
     header: 'Amount',
-    cell: ({ row }) => formatCurrency(row.getValue('amount')),
-  },
-  {
-    accessorKey: 'reference',
-    header: 'Reference',
+    cell: ({ row }) => {
+      const amount = Number(row.getValue('amount') || 0)
+      const formatted = `₦${new Intl.NumberFormat('en-US', {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(amount)}`
+      return h('span', { class: 'text-[#1177FE] font-medium text-base' }, formatted)
+    },
   },
   {
     accessorKey: 'status',
@@ -196,7 +213,7 @@ const columns: TableColumn<Transaction>[] = [
   },
   {
     accessorKey: 'createdAt',
-    header: 'Created At',
+    header: 'Date',
     cell: ({ row }) => formatDate(row.getValue('createdAt')),
   },
   {
