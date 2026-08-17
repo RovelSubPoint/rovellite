@@ -116,7 +116,7 @@ const cards = computed(() => [
           class="embla__dot p-0 leading-0"
           @click="scrollTo(index)"
         >
-          <UIcon name="i-lucide-circle-small" class="bg-[#8fd3f0]" />
+          <!-- <UIcon name="i-lucide-circle-small" class="bg-[#8fd3f0]" /> -->
         </button>
       </div>
     </section>
@@ -175,12 +175,18 @@ const cards = computed(() => [
 }
 
 .embla__dot {
-  opacity: 0.5;
+  width: 8px;
+  height: 8px;
+  border-radius: 9999px;
+  background: rgba(143, 211, 240, 0.9);
+  opacity: 0.8;
+  transition: width 0.3s ease, background-color 0.3s ease, opacity 0.3s ease;
 }
 
 .embla__dot--selected {
-  background-color: #fff;
-  border-radius: 50%;
+  width: 24px;
+  background-color: white;
+  border-radius: 9999px;
   opacity: 1;
 }
 </style>
