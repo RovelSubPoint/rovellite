@@ -56,7 +56,7 @@ const { data: result, error: fetcherror, refresh, status } = await useLazyFetch(
 
 // const { data: subplans, pending, error, refresh: refreshsub } = useLazyFetch('/api/subscription-plans', {
 //   query: {
-//     category: 'electricity',
+//     category: 'airtime_and_data',
 //     // biller: 'IKEDC',
 //   }
 // })
@@ -97,7 +97,7 @@ const slideComponents = {
 
 const items: Slide[] = [
   { type: 'refer', title: 'Refer & Earn', description: 'Invite friends and earn on their first transaction.', image: '/images/data/refer.png' },
-  { type: 'earn', title: 'Earn As An Agent', description: 'Buy cheaper and resell at you own prices', image: '/images/data/earn.png' },
+  { type: 'earn', title: 'Earn As An Agent', description: 'Buy cheaper and resell at you own prices', image: '/images/data/refer.png' },
   { type: 'recharge', title: 'Recharge & Get Rewarded!', description: 'Get 6% cashback on every purchase', image: '/images/data/recharge-wallet.png' },
 ]
 
@@ -109,7 +109,7 @@ function slideProps(item: Slide) {
 
 <template>
   <main class="bg-white font-poppins rounded-[20px] md:p-7 relative">
-    <section class="border max-w-200 mx-auto">
+    <section class="max-w-200 mx-auto">
         <UCarousel
           v-slot="{ item }"
           dots
@@ -139,7 +139,7 @@ function slideProps(item: Slide) {
       </UButton>
     </div>
     
-    <section v-else-if="result" class="max-w-200 mx-auto p-4 border">
+    <section v-else-if="result" class="max-w-200 mx-auto">
       <!-- form body -->
       <div class="border border-red-500 max-w-lg mx-auto p-4 sm:px-6">
 
@@ -158,15 +158,16 @@ function slideProps(item: Slide) {
           />
           <!-- <UInput size="lg" variant="none" :highlight="false" placeholder="Enter Phone Number" /> -->
         </div>
-
         <!-- <div class="mb-4 border border-indigo-400">
           <pre>{{ subplans }}</pre>
           <p>{{ error }}</p>
-        </div> -->
-
+        </div>  -->
+        
         <div class="w-full sm:max-w-lg mx-auto">
           <div class="">
+            <p>Top Deals</p>
             <UForm :schema="formSchema" :state="state" class="space-y-4.5 sm:space-y-6" @submit="onSubmit">
+              <div class="border"></div>
               <UFormField name="agent">
                 <USelect v-model="state.plan" placeholder="Plan" :items="selectPlan" size="xl" class="w-full" />
                 <p class="text-[14px] mt-2">

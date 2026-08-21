@@ -3,20 +3,22 @@
 defineProps<{
   title: string
   description: string
-  image: string
+  image?: string
 }>()
 </script>
 
 <template>
-  <div class="relative w-full h-28 rounded-t-2xl bg-[#DCEAFB] overflow-hidden flex items-center justify-between">
-    <div class="flex flex-col gap-1 pl-6 pr-2 max-w-[60%]">
-      <h3 class="text-lg font-bold text-[#1F2937]">
-        {{ title }}
-      </h3>
-      <p class="text-sm text-[#4D5155] leading-snug">
-        {{ description }}
-      </p>
+   <div class="relative w-full min-h-34 rounded-t-2xl bg-[#DCEAFB] overflow-hidden flex justify-center items-center">
+    <div class="flex items-center justify-between gap-1 sm:gap-8 md:gap-24 lg:gap-30 max-w-lg mx-auto">
+      <img :src="image" class="h-full w-20" loading="lazy" :alt="title">
+      <div class="flex flex-col gap-1 max-w-[76%]">
+        <h3 class="text-lg font-bold text-[#4D5155]">
+          {{ title }}
+        </h3>
+        <p class="text-sm text-[#4D5155] leading-snug">
+          {{ description }}
+        </p>
+      </div>
     </div>
-    <img :src="image" class="h-full w-auto object-cover shrink-0" loading="lazy" :alt="title">
   </div>
 </template>

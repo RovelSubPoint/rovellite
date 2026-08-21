@@ -8,9 +8,9 @@ defineProps<{
 </script>
 
 <template>
-  <div class="relative w-full min-h-28 rounded-t-2xl bg-[#DCEAFB] overflow-hidden flex items-center justify-between px-4 sm:px-34 md:px-40">
+  <div class="relative w-full min-h-34 rounded-t-2xl bg-[#DCEAFB] overflow-hidden flex items-center justify-between px-4 sm:px-34 md:px-40">
     <div class="flex flex-col gap-1 max-w-[75%]">
-      <h3 class="text-md font-semibold text-[#4D5155]">
+      <h3 class="text-lg font-bold text-[#4D5155]">
         {{ title }}
       </h3>
       <p class="text-sm text-[#4D5155] leading-snug">

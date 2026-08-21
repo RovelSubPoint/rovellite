@@ -133,7 +133,7 @@ function statusTextClass(status: TransactionStatus) {
 }
 
 const { data: trxData, status: fetchStatus } = await useLazyFetch('/api/transaction', {
-  query: { userId: store.userProfile?.user_id, limit: '10' },
+  query: { userId: store.userProfile?.user_id, limit: '22' },
   key: 'transactionstable',
   server: false,
 })
