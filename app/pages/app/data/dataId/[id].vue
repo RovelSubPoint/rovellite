@@ -3,30 +3,6 @@ import type { Package } from '@@/shared/types/biller-types'
 import type { FormSubmitEvent } from '@nuxt/ui'
 import { z } from 'zod'
 
-// interface PromoSlide {
-//   title: string
-//   description: string
-//   image: string
-// }
-
-// const items: PromoSlide[] = [
-//   {
-//     title: 'Refer & Earn',
-//     description: 'Invite friends and earn on their first transaction.',
-//     image: 'https://picsum.photos/300/300?random=1',
-//   },
-//   {
-//     title: 'Track Every Transaction',
-//     description: 'See a clear history of everything moving through your account.',
-//     image: 'https://picsum.photos/300/300?random=2',
-//   },
-//   {
-//     title: 'Faster Payments',
-//     description: 'Send and receive funds instantly, anytime.',
-//     image: 'https://picsum.photos/300/300?random=3',
-//   },
-// ]
-
 import EarnSlide from '@/components/slides/EarnSlide.vue'
 import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
@@ -37,7 +13,7 @@ const route = useRoute()
 const toast = useToast()
 
 definePageMeta({
-  title: 'Betting Details',
+  title: 'Buy Data',
   layout: 'dashboard-layout',
   middleware: 'auth',
 })
@@ -78,6 +54,13 @@ const { data: result, error: fetcherror, refresh, status } = await useLazyFetch(
 //   }, { immediate: true })
 // }
 
+// const { data: subplans, pending, error, refresh: refreshsub } = useLazyFetch('/api/subscription-plans', {
+//   query: {
+//     category: 'electricity',
+//     // biller: 'IKEDC',
+//   }
+// })
+
 const selectPlan = computed(() => {
   return result.value?.dataplan?.map(plan => ({
     label: plan.name,
@@ -114,8 +97,8 @@ const slideComponents = {
 
 const items: Slide[] = [
   { type: 'refer', title: 'Refer & Earn', description: 'Invite friends and earn on their first transaction.', image: '/images/data/refer.png' },
-  { type: 'earn', title: 'Earn As An Agent', description: 'Buy cheaper and resell at you own prices', image: 'https://picsum.photos/300/300?random=3' },
-  { type: 'recharge', title: 'Recharge & Get Rewarded!', description: 'Get 6% cashback on every purchase', image: 'https://picsum.photos/300/300?random=2' },
+  { type: 'earn', title: 'Earn As An Agent', description: 'Buy cheaper and resell at you own prices', image: '/images/data/earn.png' },
+  { type: 'recharge', title: 'Recharge & Get Rewarded!', description: 'Get 6% cashback on every purchase', image: '/images/data/recharge-wallet.png' },
 ]
 
 function slideProps(item: Slide) {
@@ -126,7 +109,24 @@ function slideProps(item: Slide) {
 
 <template>
   <main class="bg-white font-poppins rounded-[20px] md:p-7 relative">
-    <UButton icon="i-lucide-arrow-left" to="/app/data" variant="outline" class="hidden md:inline-block" :ui="{ base: 'bg-secondary/10 ring-secondary/25 text-primary hover:bg-primary/25' }" />
+    <section class="border max-w-200 mx-auto">
+        <UCarousel
+          v-slot="{ item }"
+          dots
+          :autoplay="{ delay: 50000 }"
+          :items="items"
+          :ui="{
+            root: 'relative',
+            item: 'w-full',
+            container: 'transition-[height]',
+            dots: 'absolute inset-x-0 bottom-3 justify-center ps-6 gap-1.5',
+            dot: 'w-2 h-1.5 rounded-full bg-white transition-all duration-300 data-[state=active]:w-6 data-[state=active]:bg-[#1177FE]',
+          }"
+        >
+          <component :is="slideComponents[item.type]" v-bind="slideProps(item)" />
+        </UCarousel>
+      </section>
+    <!-- <UButton icon="i-lucide-arrow-left" to="/app/data" variant="outline" class="hidden md:inline-block" :ui="{ base: 'bg-secondary/10 ring-secondary/25 text-primary hover:bg-primary/25' }" /> -->
     <!-- Loading Skeleton when data is fetching from the API -->
     <div v-if="status === 'pending'" class="">
       <SlugSkeleton />
@@ -138,41 +138,34 @@ function slideProps(item: Slide) {
         Retry
       </UButton>
     </div>
-    <section v-else-if="result" class="max-w-200 mx-auto">
-      <!-- blue banner/ header -->
-
-      <section class="mb-4">
-        <UCarousel
-          v-slot="{ item }"
-          dots
-          :autoplay="{ delay: 50000 }"
-          :items="items"
-          :ui="{
-            root: 'relative',
-            item: 'w-full',
-            container: 'transition-[height]',
-            dots: 'absolute inset-x-0 bottom-6 justify-center ps-6 gap-1.5',
-            dot: 'w-2 h-1.5 rounded-full bg-white transition-all duration-300 data-[state=active]:w-6 data-[state=active]:bg-[#1177FE]',
-          }"
-        >
-          <component :is="slideComponents[item.type]" v-bind="slideProps(item)" />
-        </UCarousel>
-      </section>
-
+    
+    <section v-else-if="result" class="max-w-200 mx-auto p-4 border">
       <!-- form body -->
-      <div class="border rounded-[20px]">
-        <div class="border flex gap-4 items-center">
-          <span class="rounded-full bg-white overflow-hidden">
+      <div class="border border-red-500 max-w-lg mx-auto p-4 sm:px-6">
+
+        <div class="border flex gap-4 items-center mb-4 border-indigo-400">
+          <!-- <span class="rounded-full bg-white overflow-hidden">
             <NuxtImg :src="result?.image" class="object-contain w-10 h-10 md:w-24 md:h-24" />
-          </span>
-          <UInput size="lg" variant="none" :highlight="false" placeholder="Enter Phone Number" />
-          <!-- <p class="text-[18px] sm:text-[32px] font-bold text-[#4D5155] md:mr-auto">
-            {{ result?.name?.toUpperCase() }}
-          </p> -->
-          <UIcon name="i-lucide-circle-user" class="size-6" color="primary" />
+          </span> -->
+          <UInput
+            :avatar="{
+              src: result?.image,
+              loading: 'lazy'
+            }"
+            size="xl" class="w-full"
+            variant="outline"
+            placeholder="Enter Phone Number"
+          />
+          <!-- <UInput size="lg" variant="none" :highlight="false" placeholder="Enter Phone Number" /> -->
         </div>
-        <div class="w-full sm:max-w-lg mx-auto pt-9 pb-12.5">
-          <div class="px-4 sm:px-6">
+
+        <!-- <div class="mb-4 border border-indigo-400">
+          <pre>{{ subplans }}</pre>
+          <p>{{ error }}</p>
+        </div> -->
+
+        <div class="w-full sm:max-w-lg mx-auto">
+          <div class="">
             <UForm :schema="formSchema" :state="state" class="space-y-4.5 sm:space-y-6" @submit="onSubmit">
               <UFormField name="agent">
                 <USelect v-model="state.plan" placeholder="Plan" :items="selectPlan" size="xl" class="w-full" />
