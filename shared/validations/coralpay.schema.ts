@@ -53,9 +53,23 @@ export const coralPayPackageResponseSchema = coralPayBaseResponseSchema.extend({
 // Customer Lookup Schemas
 export const coralPayCustomerLookupPayloadSchema = z.object({
   customerId: z.union([z.string().min(1), z.number()]),
-  billerSlug: z.string().min(1, 'Biller slug is required'),
+  billerSlug: z.string().min(1, { error: 'Biller slug is required' }),
   productName: z.string().optional(),
 })
+
+export const customerEnquiryPayloadSchema = z.object({
+  subscriptionPlanId: z.uuid({ error: 'Invalid subscription plan ID' }).optional(),
+  customerId: z.union([z.string().min(1, { error: 'Customer ID is required' }), z.number()]),
+  amount: z.number().positive({ error: 'Amount must be positive' }).optional(),
+  billerSlug: z.string().optional(),
+  productName: z.string().optional(),
+}).refine(
+  data => Boolean(data.subscriptionPlanId || data.billerSlug),
+  {
+    error: 'Either subscriptionPlanId or billerSlug must be provided',
+    path: ['subscriptionPlanId'],
+  },
+)
 
 export const coralPayCustomerDataSchema = z.object({
   billerName: z.string(),
@@ -82,14 +96,14 @@ export const coralPayCustomerLookupResponseSchema = coralPayBaseResponseSchema.e
 
 // Process Payment Schemas
 export const coralPayProcessPaymentPayloadSchema = z.object({
-  paymentReference: z.string().min(1, 'Payment reference is required'),
-  customerId: z.union([z.string().min(1), z.number()]),
-  packageSlug: z.string().min(1, 'Package slug is required'),
+  paymentReference: z.string().min(1, { error: 'Payment reference is required' }),
+  customerId: z.union([z.string().min(1, { error: 'Customer ID is required' }), z.number()]),
+  packageSlug: z.string().min(1, { error: 'Package slug is required' }),
   channel: z.enum(['WEB', 'MOBILE', 'USSD', 'POS']).default('WEB'),
-  amount: z.number().positive('Amount must be greater than zero'),
-  customerName: z.string().min(1, 'Customer name is required'),
-  phoneNumber: z.string().min(1, 'Phone number is required'),
-  email: z.email('Valid email is required'),
+  amount: z.number().positive({ error: 'Amount must be greater than zero' }),
+  customerName: z.string().min(1, { error: 'Customer name is required' }),
+  phoneNumber: z.string().min(1, { error: 'Phone number is required' }),
+  email: z.email({ error: 'Valid email is required' }),
 })
 
 export const coralPayTransactionDataSchema = z.looseObject({
@@ -110,7 +124,7 @@ export const coralPayPaymentLookupQuerySchema = z.object({
   transactionId: z.string().optional(),
 }).refine(
   data => !!data.paymentReference || !!data.transactionId,
-  { message: 'Either paymentReference or transactionId is required' },
+  { error: 'Either paymentReference or transactionId is required' },
 )
 
 export const coralPayPaymentLookupResponseSchema = coralPayBaseResponseSchema.extend({
@@ -120,5 +134,6 @@ export const coralPayPaymentLookupResponseSchema = coralPayBaseResponseSchema.ex
 // Inferred Types
 export type CoralPayResponseCodeInput = z.input<typeof coralPayResponseCodeSchema>
 export type CoralPayCustomerLookupPayloadInput = z.input<typeof coralPayCustomerLookupPayloadSchema>
+export type CustomerEnquiryPayloadInput = z.input<typeof customerEnquiryPayloadSchema>
 export type CoralPayProcessPaymentPayloadInput = z.input<typeof coralPayProcessPaymentPayloadSchema>
 export type CoralPayPaymentLookupQueryInput = z.input<typeof coralPayPaymentLookupQuerySchema>
