@@ -11,8 +11,29 @@ import ReferSlide from '@/components/slides/ReferSlide.vue'
 
 const { getUser } = useAuth()
 const { addToCart } = useAddToCart()
-const route = useRoute()
 const toast = useToast()
+const route = useRoute()
+
+interface SubscriptionPlan {
+  id: string
+  name: string
+  slug: string
+  price: number
+  isVariableAmount: boolean
+  serviceProvider: string
+  billerSlug: string
+}
+
+interface SubscriptionPlansResponse {
+  success: boolean
+  message: string
+  data: SubscriptionPlan[]
+  timestamp: string
+}
+
+const slug = route.params.slug as string
+const billerId = route.query.billerId as string
+const category = route.query.category as string
 
 definePageMeta({
   title: 'Buy Data',
@@ -20,25 +41,31 @@ definePageMeta({
   middleware: 'auth',
 })
 
-const formSchema = z.object({
-  plan: z.string().min(1, 'Please select a plan'),
-  phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
-})
+// const formSchema = z.object({
+//   plan: z.string().min(1, 'Please select a plan'),
+//   phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
+// })
 
-type Schema = z.output<typeof formSchema>
+// type Schema = z.output<typeof formSchema>
 
-const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate()
+const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
+  plan: SubscriptionPlan | null
+}>()
+
 const isDesktop = useMediaQuery('(min-width: 768px)')
 
 const open = ref(false)
+const selectedPlan = ref<SubscriptionPlan | null>(null)
 
-const title = 'Edit profile'
-const description = 'Make changes to your profile here. Click save when you\'re done.'
+function openPlan(plan: SubscriptionPlan) {
+  selectedPlan.value = plan
+  open.value = true
+}
 
-const state = reactive<Partial<Schema>>({
-  plan: '',
-  phoneNumber: '',
-})
+// const state = reactive<Partial<Schema>>({
+//   plan: '',
+//   phoneNumber: '',
+// })
 
 const dataItemsTab = ref<TabsItem[]>([
   {
@@ -59,20 +86,14 @@ const dataItemsTab = ref<TabsItem[]>([
   },
 ])
 
-function onSubmit(event: FormSubmitEvent<Schema>) {
-  console.warn('Form submitted with values:', event.data)
-  toast.add({
-    title: 'Form Submitted',
-    description: `Plan: ${event.data.plan}, Phone Number: ${event.data.phoneNumber}`,
-    duration: 4000,
-  })
-}
-
-const { data: result, error: fetcherror, refresh, status } = await useLazyFetch(`/api/data/${route.params.id}`, {
-  key: 'data-plan-details',
-  immediate: !!getUser(),
-  watch: false,
-})
+// function onSubmit(event: FormSubmitEvent<Schema>) {
+//   console.warn('Form submitted with values:', event.data)
+//   toast.add({
+//     title: 'Form Submitted',
+//     description: `Plan: ${event.data.plan}, Phone Number: ${event.data.phoneNumber}`,
+//     duration: 4000,
+//   })
+// }
 
 // if (import.meta.client) {
 //   const stop = watch(() => getUser(), (user) => {
@@ -83,35 +104,26 @@ const { data: result, error: fetcherror, refresh, status } = await useLazyFetch(
 //   }, { immediate: true })
 // }
 
-// const { data: subplans, pending, error, refresh: refreshsub } = useLazyFetch('/api/subscription-plans', {
-//   query: {
-//     category: 'airtime_and_data',
-//     // biller: 'IKEDC',
-//   }
-// })
-
-const selectPlan = computed(() => {
-  return result.value?.dataplan?.map(plan => ({
-    label: plan.name,
-    value: plan.name,
-  })) ?? []
+const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
+  query: {
+    biller: route.params.slug,
+    // biller: 'MTN',
+  }
 })
 
-const selectedPlan = computed(() =>
-  (result.value?.dataplan as Package[] | undefined)?.find(p => p.name === state.plan),
-)
+const subplans = computed(()=> data.value?.data ?? [])
 
-function cart() {
-  addToCart({
-    productName: selectedPlan.value?.name ?? '',
-    productId: selectedPlan.value?.id ?? 0,
-    billerId: selectedPlan.value?.billerId ?? 0,
-    amount: selectedPlan.value?.amount ?? 0,
-    customerReference: state.phoneNumber ?? '',
-    image: result.value?.image,
-    quantity: 1,
-  })
-}
+// function cart() {
+//   addToCart({
+//     productName: selectedPlan.value?.name ?? '',
+//     productId: selectedPlan.value?.id ?? 0,
+//     billerId: selectedPlan.value?.billerId ?? 0,
+//     amount: selectedPlan.value?.amount ?? 0,
+//     customerReference: state.phoneNumber ?? '',
+//     image: result.value?.image,
+//     quantity: 1,
+//   })
+// }
 
 type Slide
   = | { type: 'refer', title: string, description: string, image: string }
@@ -142,7 +154,7 @@ function slideProps(item: Slide) {
       <UCarousel
         v-slot="{ item }"
         dots
-        :autoplay="{ delay: 50000 }"
+        :autoplay="{ delay: 5000 }"
         :items="items"
         :ui="{
           root: 'relative',
@@ -161,30 +173,26 @@ function slideProps(item: Slide) {
       <SlugSkeleton />
     </div>
 
-    <div v-if="fetcherror">
-      {{ fetcherror }}
-      <UButton variant="outline" @click="refresh()">
+    <div v-if="error">
+      {{ error }}
+      <UButton variant="outline" @click="refreshsub()">
         Retry
       </UButton>
     </div>
 
-    <section v-else-if="result" class="max-w-200 mx-auto">
+    <section v-else-if="subplans" class="max-w-200 mx-auto">
       <!-- form body -->
       <div class="border border-red-500 p-4 sm:px-6">
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
-          <!-- <span class="rounded-full bg-white overflow-hidden">
-            <NuxtImg :src="result?.image" class="object-contain w-10 h-10 md:w-24 md:h-24" />
-          </span> -->
           <UInput
             :avatar="{
-              src: result?.image,
+              src: subplans?.image,
               loading: 'lazy',
             }"
             size="xl" class="w-full"
             variant="outline"
             placeholder="Enter Phone Number"
           />
-          <!-- <UInput size="lg" variant="none" :highlight="false" placeholder="Enter Phone Number" /> -->
         </div>
         <!-- <div class="mb-4 border border-indigo-400">
           <pre>{{ subplans }}</pre>
@@ -199,31 +207,37 @@ function slideProps(item: Slide) {
             <UTabs :items="dataItemsTab" variant="link" class="w-full border border-red-400 mb-4">
               <template #weekly>
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-2">
-                  <UButton v-for="_ in 6" :key="_" class="border rounded-sm p-3">
-                    <div class="bg-secondary rounded-sm flex gap-4 justify-between p-3">
-                      <p>150</p>
-                      <p>10mb</p>
+                  <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
+                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3">
+                      <p>{{ plans.name }}</p>
+                      <p>{{ plans.price }}</p>
                     </div>
                   </UButton>
                 </div>
               </template>
               <template #daily>
                 <p>daily data plans here</p>
-                <DefineFormTemplate>
+                <DefineFormTemplate v-slot="{ plan }">
                   <div>
                     <div class="border flex">
                       <h4>Service Provider</h4>
                       <span class="border">
-                        <NuxtImg :src="result.image" :alt="result.name" />
+                        {{ plan?.billerSlug }}
                       </span>
                     </div>
                   </div>
                 </DefineFormTemplate>
-                <UModal v-if="isDesktop" v-model:open="open" :title="title" :description="description">
-                  <UButton label="Edit profile" color="neutral" variant="outline" />
-
+                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-2">
+                  <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
+                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3">
+                      <p>{{ plans.name }}</p>
+                      <p>{{ plans.price }}</p>
+                    </div>
+                  </UButton>
+                </div>
+                <UModal v-if="isDesktop" v-model:open="open" :title="selectedPlan?.name">
                   <template #body>
-                    <ReuseFormTemplate />
+                    <ReuseFormTemplate :plan="selectedPlan" />
                   </template>
                 </UModal>
 
@@ -235,45 +249,19 @@ function slideProps(item: Slide) {
                     class: 'rounded-full',
                   }"
                 >
-                  <UButton label="Edit profile" color="neutral" variant="outline" />
-
                   <template #body>
-                    <ReuseFormTemplate />
+                    <ReuseFormTemplate :plan="selectedPlan" />
                   </template>
                 </UDrawer>
               </template>
               <template #monthly>
                 <p>monthly data plans here</p>
+                <pre>{{ subplans }}</pre>
               </template>
               <template #social>
                 <p>social data plans here</p>
               </template>
             </UTabs>
-
-            <UForm :schema="formSchema" :state="state" class="space-y-4.5 sm:space-y-6" @submit="onSubmit">
-              <UFormField name="agent">
-                <USelect v-model="state.plan" placeholder="Plan" :items="selectPlan" size="xl" class="w-full" />
-                <p class="text-[14px] mt-2">
-                  Minimum: #100 | Maximun: #100
-                </p>
-              </UFormField>
-
-              <UFormField name="id">
-                <UInput v-model="state.phoneNumber" size="xl" inputmode="numeric" maxlength="11" placeholder="Phone Number" class="w-full" />
-              </UFormField>
-
-              <div class="flex gap-4 px-0">
-                <UButton class="w-full flex justify-center items-center sm:flex-1 font-bold text-[16px] sm:text-[20px] text-black bg-[#999999] rounded-full" @click="cart">
-                  Add to Cart
-                </UButton>
-                <UButton
-                  type="submit"
-                  class="w-full flex justify-center items-center sm:flex-1 font-bold text-[16px] sm:text-[20px] bg-[#1177FE] rounded-full text-white"
-                >
-                  Checkout
-                </UButton>
-              </div>
-            </UForm>
           </div>
         </div>
       </div>

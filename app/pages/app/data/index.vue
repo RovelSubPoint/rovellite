@@ -10,11 +10,38 @@ const { getUser } = useAuth()
 
 // const isLoading = ref(false)
 
-const { data: dataValue, error: fetcherror, refresh, status } = await useLazyFetch('/api/data', {
+interface Biller {
+  id: string
+  name: string
+  slug: string
+  group_slug: string
+  category: string
+  skip_validation: boolean
+  handle_with_product_code: boolean
+  is_restricted: boolean
+  is_active: boolean
+  coralpay_biller_id: number
+  created_at: string
+  updated_at: string
+}
+
+interface BillersResponse {
+  success: boolean
+  message: string
+  data: Biller[]
+  timestamp: string
+}
+
+const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersResponse>('/api/billers', {
   key: 'data-plans',
   immediate: !!getUser(),
   watch: false,
+  query: {
+    category: 'airtime_and_data',
+  },
 })
+
+const Billers = computed(() => data.value?.data ?? [])
 
 // if (import.meta.client) {
 //   const stop = watch(() => getUser(), (user) => {
@@ -24,8 +51,6 @@ const { data: dataValue, error: fetcherror, refresh, status } = await useLazyFet
 //     }
 //   }, { immediate: true })
 // }
-
-// Now 'data' and 'error' are reactive and will update automatically
 </script>
 
 <template>
@@ -53,17 +78,24 @@ const { data: dataValue, error: fetcherror, refresh, status } = await useLazyFet
         Retry
       </UButton>
     </div>
-    <UPageGrid v-else-if="dataValue" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 gap-y-4 md:gap-x-5 md:gap-y-7">
+    <UPageGrid v-else-if="Billers" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 gap-y-4 md:gap-x-5 md:gap-y-7">
       <NuxtLink
-        v-for="dataPlan in dataValue"
-        :key="dataPlan.id"
-        :to="`data/dataId/${dataPlan.id}`"
-        class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors"
+        v-for="provider in Billers"
+        :key="provider.id"
+        :to="{
+          path: `/app/data/${provider.slug}`,
+          query: {
+            billerId: provider.coralpay_biller_id,
+            category: provider.category,
+            name: provider.name
+          },
+        }"
+        class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors truncate"
       >
-        <div class="flex items-center gap-2 flex-col">
-          <NuxtImg :src="dataPlan.image" :alt="dataPlan.name" class="object-contain w-12 h-12 md:w-24 md:h-24" />
-          <h2 class="hidden sm:inline-block text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%]">
-            {{ dataPlan.name.toUpperCase() }}
+        <div class="flex items-center gap-2 flex-col truncate">
+          <!-- <NuxtImg :src="dataPlan.image" :alt="dataPlan.name" class="object-contain w-12 h-12 md:w-24 md:h-24" /> -->
+          <h2 class="text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%] text-ellipsis">
+            {{ provider.name }}
           </h2>
         </div>
       </NuxtLink>
