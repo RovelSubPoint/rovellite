@@ -110,22 +110,22 @@ function slideProps(item: Slide) {
 <template>
   <main class="bg-white font-poppins rounded-[20px] md:p-7 relative">
     <section class="max-w-200 mx-auto">
-        <UCarousel
-          v-slot="{ item }"
-          dots
-          :autoplay="{ delay: 50000 }"
-          :items="items"
-          :ui="{
-            root: 'relative',
-            item: 'w-full',
-            container: 'transition-[height]',
-            dots: 'absolute inset-x-0 bottom-3 justify-center ps-6 gap-1.5',
-            dot: 'w-2 h-1.5 rounded-full bg-white transition-all duration-300 data-[state=active]:w-6 data-[state=active]:bg-[#1177FE]',
-          }"
-        >
-          <component :is="slideComponents[item.type]" v-bind="slideProps(item)" />
-        </UCarousel>
-      </section>
+      <UCarousel
+        v-slot="{ item }"
+        dots
+        :autoplay="{ delay: 50000 }"
+        :items="items"
+        :ui="{
+          root: 'relative',
+          item: 'w-full',
+          container: 'transition-[height]',
+          dots: 'absolute inset-x-0 bottom-3 justify-center ps-6 gap-1.5',
+          dot: 'w-2 h-1.5 rounded-full bg-white transition-all duration-300 data-[state=active]:w-6 data-[state=active]:bg-[#1177FE]',
+        }"
+      >
+        <component :is="slideComponents[item.type]" v-bind="slideProps(item)" />
+      </UCarousel>
+    </section>
     <!-- <UButton icon="i-lucide-arrow-left" to="/app/data" variant="outline" class="hidden md:inline-block" :ui="{ base: 'bg-secondary/10 ring-secondary/25 text-primary hover:bg-primary/25' }" /> -->
     <!-- Loading Skeleton when data is fetching from the API -->
     <div v-if="status === 'pending'" class="">
@@ -138,11 +138,10 @@ function slideProps(item: Slide) {
         Retry
       </UButton>
     </div>
-    
+
     <section v-else-if="result" class="max-w-200 mx-auto">
       <!-- form body -->
       <div class="border border-red-500 max-w-lg mx-auto p-4 sm:px-6">
-
         <div class="border flex gap-4 items-center mb-4 border-indigo-400">
           <!-- <span class="rounded-full bg-white overflow-hidden">
             <NuxtImg :src="result?.image" class="object-contain w-10 h-10 md:w-24 md:h-24" />
@@ -150,7 +149,7 @@ function slideProps(item: Slide) {
           <UInput
             :avatar="{
               src: result?.image,
-              loading: 'lazy'
+              loading: 'lazy',
             }"
             size="xl" class="w-full"
             variant="outline"
@@ -162,12 +161,12 @@ function slideProps(item: Slide) {
           <pre>{{ subplans }}</pre>
           <p>{{ error }}</p>
         </div>  -->
-        
+
         <div class="w-full sm:max-w-lg mx-auto">
           <div class="">
             <p>Top Deals</p>
             <UForm :schema="formSchema" :state="state" class="space-y-4.5 sm:space-y-6" @submit="onSubmit">
-              <div class="border"></div>
+              <div class="border" />
               <UFormField name="agent">
                 <USelect v-model="state.plan" placeholder="Plan" :items="selectPlan" size="xl" class="w-full" />
                 <p class="text-[14px] mt-2">

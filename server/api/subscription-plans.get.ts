@@ -13,8 +13,10 @@ import { createAdminSupabaseClient } from '#server/utils/supabase'
 // Query Schema
 
 const subscriptionPlansQuerySchema = z.object({
-  category: z.string().trim().optional(),
-  biller: z.string().trim().optional(),
+  biller: z
+    .string({ error: 'biller query parameter is required' })
+    .trim()
+    .min(1, { error: 'biller query parameter is required' }),
   service_provider: z.enum(['CORALPAY', 'SOCHITEL']).optional(),
 })
 
@@ -22,18 +24,14 @@ type PlansQuery = z.infer<typeof subscriptionPlansQuerySchema>
 
 // DB Helper
 /**
- * Builds and executes the Supabase query with dynamic join type and filters.
- * Uses inner join only when filtering on biller fields — avoids NULL rows
- * being dropped unintentionally on a plain left join.
+ * Builds and executes the Supabase query for a specific biller.
+ * Uses inner join on billers to filter by slug or biller_id.
  */
 async function fetchPlans(
   adminSupabase: ReturnType<typeof createAdminSupabaseClient>,
   query: PlansQuery,
 ): Promise<SubscriptionPlanRow[]> {
-  const useInnerJoin = Boolean(query.category || query.biller)
-  const selectClause = useInnerJoin
-    ? 'id, name, slug, price, service_provider, is_active, metadata, biller_id, billers!inner(slug, category)'
-    : 'id, name, slug, price, service_provider, is_active, metadata, biller_id, billers(slug, category)'
+  const selectClause = 'id, name, slug, price, service_provider, is_active, metadata, biller_id, billers!inner(slug, category)'
 
   let queryBuilder = adminSupabase
     .from('subscription_plans')
@@ -44,16 +42,10 @@ async function fetchPlans(
     queryBuilder = queryBuilder.eq('service_provider', query.service_provider)
   }
 
-  if (query.category) {
-    queryBuilder = queryBuilder.eq('billers.category', query.category)
-  }
-
-  if (query.biller) {
-    const isUuid = z.string().uuid().safeParse(query.biller).success
-    queryBuilder = isUuid
-      ? queryBuilder.eq('biller_id', query.biller)
-      : queryBuilder.eq('billers.slug', query.biller)
-  }
+  const isUuid = z.string().uuid().safeParse(query.biller).success
+  queryBuilder = isUuid
+    ? queryBuilder.eq('biller_id', query.biller)
+    : queryBuilder.eq('billers.slug', query.biller.toLowerCase())
 
   const { data: plans, error: fetchError } = await queryBuilder.order('name', { ascending: true })
 
@@ -73,7 +65,7 @@ export default defineEventHandler(async (event) => {
     const query = subscriptionPlansQuerySchema.parse(rawQuery)
 
     const cacheKey = cacheKeys.subscriptionPlans(
-      `cat=${query.category || 'all'}:biller=${query.biller || 'all'}:sp=${query.service_provider || 'all'}`,
+      `biller=${query.biller.toLowerCase()}:sp=${query.service_provider || 'all'}`,
     )
 
     const plans = await getOrSet<SubscriptionPlanResponse[]>(

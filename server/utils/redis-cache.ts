@@ -9,6 +9,8 @@
 export const CACHE_TTL = {
   /** Biller groups change very rarely — cache for 6 hours */
   BILLER_GROUP: 6 * 60 * 60,
+  /** Billers table catalog — cache for 6 hours */
+  BILLERS: 6 * 60 * 60,
   /** Packages change infrequently — cache for 1 hour */
   PACKAGES: 1 * 60 * 60,
   /** Customer lookup is transient — cache for 10 minutes */
@@ -113,6 +115,7 @@ export const cacheKeys = {
   packagesBySlug: (slug: string) => `${PREFIX.PACKAGES_SLUG}:${slug}`,
   customerLookup: (billerSlug: string, customerId: string | number) =>
     `${PREFIX.CUSTOMER_LOOKUP}:${billerSlug}:${customerId}`,
+  billers: (queryStr: string) => `billers:${queryStr}`,
   subscriptionPlans: (queryStr: string) => `subscription-plans:${queryStr}`,
   cartValidation: (planId: string, targetIdentifier: string, amount?: number) =>
     `${PREFIX.CART_VALIDATION}:${planId}:${targetIdentifier}${amount !== undefined ? `:${amount}` : ''}`,
