@@ -47,16 +47,16 @@ export async function useWallet() {
   const balance = computed(() => walletData.value?.data?.balance ?? 0)
 
   const displayedBalance = computed((): string => {
-  if (isAmountVisible.value && walletData.value?.success) {
-    const formatted = new Intl.NumberFormat('en-US', {
-      style: 'decimal',
-      minimumFractionDigits: 2,
-      maximumFractionDigits: 2,
-    }).format(balance.value)
-    return `₦${formatted}`
-  }
-  return '••••'
-})
+    if (isAmountVisible.value && walletData.value?.success) {
+      const formatted = new Intl.NumberFormat('en-US', {
+        style: 'decimal',
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      }).format(balance.value)
+      return `₦${formatted}`
+    }
+    return '••••'
+  })
 
   function toggleAmountVisibility() {
     isAmountVisible.value = !isAmountVisible.value
