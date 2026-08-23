@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { placeholder } from 'drizzle-orm'
+
 definePageMeta({
   title: 'Data',
   layout: 'dashboard-layout',
@@ -93,7 +95,7 @@ const Billers = computed(() => data.value?.data ?? [])
         class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors truncate"
       >
         <div class="flex items-center gap-2 flex-col truncate">
-          <!-- <NuxtImg :src="dataPlan.image" :alt="dataPlan.name" class="object-contain w-12 h-12 md:w-24 md:h-24" /> -->
+          <NuxtImg src="/images/rs-placeholder.png" alt="rs placeholder" class="object-contain w-12 h-12 md:w-24 md:h-24" />
           <h2 class="text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%] text-ellipsis">
             {{ provider.name }}
           </h2>

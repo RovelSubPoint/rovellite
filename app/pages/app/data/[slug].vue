@@ -41,12 +41,12 @@ definePageMeta({
   middleware: 'auth',
 })
 
-// const formSchema = z.object({
+const formSchema = z.object({
 //   plan: z.string().min(1, 'Please select a plan'),
-//   phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
-// })
+  phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
+})
 
-// type Schema = z.output<typeof formSchema>
+type Schema = z.output<typeof formSchema>
 
 const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
   plan: SubscriptionPlan | null
@@ -62,10 +62,10 @@ function openPlan(plan: SubscriptionPlan) {
   open.value = true
 }
 
-// const state = reactive<Partial<Schema>>({
-//   plan: '',
-//   phoneNumber: '',
-// })
+const state = reactive<Partial<Schema>>({
+  // plan: '',
+  phoneNumber: '',
+})
 
 const dataItemsTab = ref<TabsItem[]>([
   {
@@ -85,15 +85,6 @@ const dataItemsTab = ref<TabsItem[]>([
     slot: 'social' as const,
   },
 ])
-
-// function onSubmit(event: FormSubmitEvent<Schema>) {
-//   console.warn('Form submitted with values:', event.data)
-//   toast.add({
-//     title: 'Form Submitted',
-//     description: `Plan: ${event.data.plan}, Phone Number: ${event.data.phoneNumber}`,
-//     duration: 4000,
-//   })
-// }
 
 // if (import.meta.client) {
 //   const stop = watch(() => getUser(), (user) => {
@@ -124,6 +115,29 @@ const subplans = computed(()=> data.value?.data ?? [])
 //     quantity: 1,
 //   })
 // }
+
+async function itemToCart(selectedItem: SubscriptionPlan) {
+  try {
+    await $fetch('/api/cart/validate', {
+      method: 'POST',
+      body: {
+        subscriptionPlanId: selectedItem.id,
+        targetIdentifier: state.phoneNumber,
+        amount: selectedItem.price,
+      },
+    })
+
+    toast.add({
+      title: 'Cart validated successfully',
+    })
+  } catch (err) {
+    toast.add({
+      title: 'Failed to validate cart',
+      description: err instanceof Error ? err.message : 'Something went wrong',
+      color: 'error',
+    })
+  }
+}
 
 type Slide
   = | { type: 'refer', title: string, description: string, image: string }
@@ -186,9 +200,10 @@ function slideProps(item: Slide) {
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
           <UInput
             :avatar="{
-              src: subplans?.image,
+              src: '/images/rs-placeholder.png',
               loading: 'lazy',
             }"
+            v-model="state.phoneNumber"
             size="xl" class="w-full"
             variant="outline"
             placeholder="Enter Phone Number"
@@ -216,14 +231,43 @@ function slideProps(item: Slide) {
                 </div>
               </template>
               <template #daily>
-                <p>daily data plans here</p>
                 <DefineFormTemplate v-slot="{ plan }">
-                  <div>
-                    <div class="border flex">
+                  <div class="space-y-2.5">
+                    <div class="border flex justify-between items-center">
                       <h4>Service Provider</h4>
                       <span class="border">
-                        {{ plan?.billerSlug }}
+                        <NuxtImg src="/images/rs-placeholder.png" class="w-10 h-10" alt="placeholder" />
                       </span>
+                    </div>
+                    <div class="border flex justify-between items-center">
+                      <h4>Package</h4>
+                      <h4>{{ plan?.name }}</h4>
+                    </div>
+                    <div class="border flex justify-between items-center">
+                      <h4>Phone Number</h4>
+                      <h4>{{ state.phoneNumber }}</h4>
+                    </div>
+                    <div class="border flex justify-between items-center">
+                      <h4>Save Beneficiary</h4>
+                      <USwitch />
+                    </div>
+                    <div class="border flex justify-between items-center">
+                      <h4>Bonus To Earn</h4>
+                      <span class="bg-secondary text-primary rounded-lg p-2">
+                        #20 Cashback
+                      </span>
+                    </div>
+                    <USeparator />
+                    <div class="border flex justify-between items-center">
+                      <h4>Amount</h4>
+                      <span class="text-primary">
+                        {{ plan?.price }}
+                      </span>
+                    </div>
+                    <USeparator />
+                    <div class="border flex gap-4">
+                      <UButton @click="plan && itemToCart(plan)" :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 justify-center">Add To Cart</UButton>
+                      <UButton class="rounded-full flex-1 justify-center" size="xl">Pay Now</UButton>
                     </div>
                   </div>
                 </DefineFormTemplate>
@@ -248,6 +292,7 @@ function slideProps(item: Slide) {
                     variant: 'ghost',
                     class: 'rounded-full',
                   }"
+                  :title="selectedPlan?.name"
                 >
                   <template #body>
                     <ReuseFormTemplate :plan="selectedPlan" />
@@ -256,7 +301,6 @@ function slideProps(item: Slide) {
               </template>
               <template #monthly>
                 <p>monthly data plans here</p>
-                <pre>{{ subplans }}</pre>
               </template>
               <template #social>
                 <p>social data plans here</p>
