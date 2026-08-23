@@ -166,7 +166,7 @@ const firstName = parts[0]
           <template #right>
             <div class="gap-3 flex">
               <UChip size="3xl" color="error" :text="cartStore.cartItemCount > 0 ? cartStore.cartItemCount : undefined">
-                <UButton icon="i-lucide-shopping-cart" to="/app/cart" active active-color="primary" size="lg" active-class="text-white" inactive-class="bg-secondary" class="p-2">
+                <UButton icon="i-lucide-shopping-cart" to="/app/cart" size="lg" active-class="text-white" inactive-class="bg-secondary" class="p-2">
                   <span class="hidden sm:inline font-semibold text-[16px] tracking-[2%]">My Cart</span>
                 </UButton>
               </UChip>
@@ -182,7 +182,7 @@ const firstName = parts[0]
                   :avatar="{
                     // src: store.userProfile?.avatar_url,
                     loading: 'lazy',
-                    icon: 'i-lucide-image',
+                    icon: 'i-lucide-circle-user-round',
                     size: 'md',
                   }"
                   size="md"

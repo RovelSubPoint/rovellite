@@ -223,7 +223,7 @@ function slideProps(item: Slide) {
               <template #weekly>
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-2">
                   <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
-                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3">
+                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3 text-black">
                       <p>{{ plans.name }}</p>
                       <p>{{ plans.price }}</p>
                     </div>
@@ -233,32 +233,32 @@ function slideProps(item: Slide) {
               <template #daily>
                 <DefineFormTemplate v-slot="{ plan }">
                   <div class="space-y-2.5">
-                    <div class="border flex justify-between items-center">
+                    <div class="flex justify-between items-center">
                       <h4>Service Provider</h4>
-                      <span class="border">
+                      <span class="">
                         <NuxtImg src="/images/rs-placeholder.png" class="w-10 h-10" alt="placeholder" />
                       </span>
                     </div>
-                    <div class="border flex justify-between items-center">
+                    <div class="flex justify-between items-center">
                       <h4>Package</h4>
                       <h4>{{ plan?.name }}</h4>
                     </div>
-                    <div class="border flex justify-between items-center">
+                    <div class="flex justify-between items-center">
                       <h4>Phone Number</h4>
                       <h4>{{ state.phoneNumber }}</h4>
                     </div>
-                    <div class="border flex justify-between items-center">
+                    <div class="flex justify-between items-center">
                       <h4>Save Beneficiary</h4>
                       <USwitch />
                     </div>
-                    <div class="border flex justify-between items-center">
+                    <div class="flex justify-between items-center">
                       <h4>Bonus To Earn</h4>
                       <span class="bg-secondary text-primary rounded-lg p-2">
                         #20 Cashback
                       </span>
                     </div>
                     <USeparator />
-                    <div class="border flex justify-between items-center">
+                    <div class="flex justify-between items-center">
                       <h4>Amount</h4>
                       <span class="text-primary">
                         {{ plan?.price }}
@@ -273,13 +273,13 @@ function slideProps(item: Slide) {
                 </DefineFormTemplate>
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-2">
                   <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
-                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3">
+                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3 text-black">
                       <p>{{ plans.name }}</p>
                       <p>{{ plans.price }}</p>
                     </div>
                   </UButton>
                 </div>
-                <UModal v-if="isDesktop" v-model:open="open" :title="selectedPlan?.name">
+                <UModal v-if="isDesktop" v-model:open="open">
                   <template #body>
                     <ReuseFormTemplate :plan="selectedPlan" />
                   </template>
