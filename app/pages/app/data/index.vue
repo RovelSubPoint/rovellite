@@ -92,14 +92,18 @@ const Billers = computed(() => data.value?.data ?? [])
             name: provider.name
           },
         }"
-        class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors truncate"
+        class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors text-ellipsis overflow-hidden"
       >
-        <div class="flex items-center gap-2 flex-col truncate">
-          <NuxtImg src="/images/rs-placeholder.png" alt="rs placeholder" class="object-contain w-12 h-12 md:w-24 md:h-24" />
-          <h2 class="text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%] text-ellipsis">
-            {{ provider.name }}
-          </h2>
-        </div>
+        <div class="flex gap-2 flex-col items-center">
+  <NuxtImg
+    src="/images/rs-placeholder.png"
+    alt="rs placeholder"
+    class="object-contain w-12 h-12 md:w-24 md:h-24"
+  />
+  <h2 class="w-full text-[14px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%] truncate text-center">
+    {{ provider.name }}
+  </h2>
+</div>
       </NuxtLink>
     </UPageGrid>
   </main>

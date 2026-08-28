@@ -165,11 +165,25 @@ const firstName = parts[0]
           </template>
           <template #right>
             <div class="gap-3 flex">
-              <UChip size="3xl" color="error" :text="cartStore.cartItemCount > 0 ? cartStore.cartItemCount : undefined">
-                <UButton icon="i-lucide-shopping-cart" to="/app/cart" size="lg" active-class="text-white" inactive-class="bg-secondary" class="p-2">
-                  <span class="hidden sm:inline font-semibold text-[16px] tracking-[2%]">My Cart</span>
-                </UButton>
-              </UChip>
+              <UChip
+  size="3xl"
+  color="error"
+  :text="cartStore.cartItemCount"
+  :show="cartStore.cartItemCount > 0"
+>
+  <UButton
+  icon="i-lucide-shopping-cart"
+  to="/app/cart"
+  size="lg"
+  color="neutral"
+  variant="ghost"
+  active-color="primary"
+  active-variant="solid"
+  class="p-2 border border-secondary-100"
+>
+  <span class="hidden sm:inline font-semibold text-[16px] tracking-[2%]">My Cart</span>
+</UButton>
+</UChip>
 
               <UPopover
                 v-model:open="open" :content="{

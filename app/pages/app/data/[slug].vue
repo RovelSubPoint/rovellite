@@ -295,7 +295,6 @@ function slideProps(item: Slide) {
                     variant: 'ghost',
                     class: 'rounded-full',
                   }"
-                  :title="selectedPlan?.name"
                 >
                   <template #body>
                     <ReuseFormTemplate :plan="selectedPlan" />
