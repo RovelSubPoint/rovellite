@@ -6,10 +6,10 @@ import { useStorage } from '@vueuse/core'
 // This now perfectly matches your CartItem Props
 export interface CartItemType {
   productName: string
-  productId: number
+  productId: string
   image?: string
   amount: number
-  billerId: number
+  billerSlug: string
   customerReference: string
   quantity: number
 }
@@ -52,17 +52,17 @@ export const useCartStore = defineStore('cart', () => {
 
   // Used by the quantity stepper in the cart page. Clamped to a minimum of
   // 1 — dropping an item to zero is the trash/remove button's job, not this.
-  function updateQuantity(productId: number, quantity: number) {
-    const item = items.value.find(item => item.productId === productId)
-    if (!item)
-      return
+  function updateQuantity(productId: string, quantity: number) {
+  const item = items.value.find(item => item.productId === productId)
+  if (!item)
+    return
 
-    item.quantity = Math.max(1, Math.floor(quantity))
-  }
+  item.quantity = Math.max(1, Math.floor(quantity))
+}
 
-  function removeFromCart(productId: number) {
-    items.value = items.value.filter(item => item.productId !== productId)
-  }
+function removeFromCart(productId: string) {
+  items.value = items.value.filter(item => item.productId !== productId)
+}
 
   function clearCart() {
     items.value = []

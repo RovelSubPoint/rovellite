@@ -1,12 +1,14 @@
 import type { CartItemType } from '@/stores/cart'
 import { useCartStore } from '@/stores/cart'
 
+const PLACEHOLDER_IMAGE = '/images/rs-placeholder.png' // swap for your actual path
+
 export function useAddToCart() {
   const cartStore = useCartStore()
   const toast = useToast()
 
   function addToCart(item: CartItemType) {
-    if (!item.productName || !item.productId || !item.billerId || !item.customerReference) {
+    if (!item.productName || !item.productId || !item.billerSlug || !item.customerReference) {
       toast.add({
         title: 'Missing Information',
         description: 'Please fill in all required fields.',
@@ -26,8 +28,10 @@ export function useAddToCart() {
       return
     }
 
-    cartStore.addToCart(item)
-    // console.log('Item added to cart:', item)
+    cartStore.addToCart({
+      ...item,
+      image: item.image ?? PLACEHOLDER_IMAGE,
+    })
 
     toast.add({
       title: 'Added to Cart',

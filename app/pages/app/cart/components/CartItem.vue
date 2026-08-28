@@ -3,10 +3,10 @@ import { useCartStore } from '#imports'
 
 interface Props {
   productName: string
-  productId: number
+  productId: string
   image?: string
   amount: number
-  billerId: number
+  billerSlug: string
   customerReference: string
   quantity: number
 }

@@ -104,19 +104,21 @@ const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPl
 
 const subplans = computed(()=> data.value?.data ?? [])
 
-// function cart() {
-//   addToCart({
-//     productName: selectedPlan.value?.name ?? '',
-//     productId: selectedPlan.value?.id ?? 0,
-//     billerId: selectedPlan.value?.billerId ?? 0,
-//     amount: selectedPlan.value?.amount ?? 0,
-//     customerReference: state.phoneNumber ?? '',
-//     image: result.value?.image,
-//     quantity: 1,
-//   })
-// }
+function cart() {
+  addToCart({
+    productName: selectedPlan.value?.name ?? '',
+    productId: selectedPlan.value?.id ?? '',
+    billerSlug: selectedPlan.value?.billerSlug ?? '',
+    amount: selectedPlan.value?.price ?? 0,
+    customerReference: state.phoneNumber ?? '',
+    quantity: 1,
+  })
+}
+
+const loading = ref(false)
 
 async function itemToCart(selectedItem: SubscriptionPlan) {
+  loading.value = true
   try {
     await $fetch('/api/cart/validate', {
       method: 'POST',
@@ -127,15 +129,15 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
       },
     })
 
-    toast.add({
-      title: 'Cart validated successfully',
-    })
+    cart() // push to cart store now that validation passed
   } catch (err) {
     toast.add({
       title: 'Failed to validate cart',
       description: err instanceof Error ? err.message : 'Something went wrong',
       color: 'error',
     })
+  } finally {
+    loading.value = false
   }
 }
 
@@ -266,7 +268,8 @@ function slideProps(item: Slide) {
                     </div>
                     <USeparator />
                     <div class="border flex gap-4">
-                      <UButton @click="plan && itemToCart(plan)" :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 justify-center">Add To Cart</UButton>
+                      <UButton @click="plan && itemToCart(plan)" :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 justify-center" :loading="loading"
+  :label="loading ? 'Adding...' : 'Add to Cart'" /> 
                       <UButton class="rounded-full flex-1 justify-center" size="xl">Pay Now</UButton>
                     </div>
                   </div>
