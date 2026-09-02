@@ -6,9 +6,9 @@ import { generateDeterministicUuid } from '#server/utils/uuid-utils'
 
 // Zod Validation for Catalog Groups Configuration
 const groupConfigSchema = z.object({
-  id: z.number().int().positive('Group ID must be a positive integer'),
-  slug: z.string().min(1, 'Group slug is required'),
-  category: z.string().min(1, 'Category is required'),
+  id: z.number().int().positive({ error: 'Group ID must be a positive integer' }),
+  slug: z.string().min(1, { error: 'Group slug is required' }),
+  category: z.string().min(1, { error: 'Category is required' }),
 })
 
 const groupsToSyncConfigSchema = z.array(groupConfigSchema)

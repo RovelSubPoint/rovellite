@@ -65,15 +65,26 @@ const state = reactive<Partial<Schema>>({
   phoneNumber: '',
 })
 
+const selectPlan = computed(() => {
+  return discoSlug.value?.discoResponse?.map(plan => ({
+    label: plan.name,
+    value: plan.name,
+  })) ?? []
+})
+
+const selectedPlan = computed(() =>
+  (discoSlug.value?.discoResponse as Package[] | undefined)?.find(p => p.name === state.package),
+)
+
 async function onSubmit(event: FormSubmitEvent<Schema>) {
   console.warn('Form submitted with values:', event.data)
 
   const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
     method: 'POST',
     body: {
+      subscriptionPlanId: selectedPlan.value?.id,
       customerId: event.data.meterNumber,
-      productName: event.data.package,
-      billerSlug: route.params.slug,
+      amount: Number(event.data.amount) || undefined,
     },
   })
 
@@ -95,17 +106,6 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
     duration: 4000,
   })
 }
-
-const selectPlan = computed(() => {
-  return discoSlug.value?.discoResponse?.map(plan => ({
-    label: plan.name,
-    value: plan.name,
-  })) ?? []
-})
-
-const selectedPlan = computed(() =>
-  (discoSlug.value?.discoResponse as Package[] | undefined)?.find(p => p.name === state.package),
-)
 
 function cart() {
   addToCart({
