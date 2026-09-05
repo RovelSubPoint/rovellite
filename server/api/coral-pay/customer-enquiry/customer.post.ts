@@ -1,64 +1,76 @@
 import type { PlanMetadata } from '#server/utils/plan-helpers'
 import { createError, defineEventHandler, readBody } from 'h3'
 import { apiResponse } from '#server/utils/api-response'
+import { verifyAuthToken } from '#server/utils/auth-verifier'
 import { customerLookup } from '#server/utils/coralpay-service'
 import { handleUtilityError } from '#server/utils/error-handler'
-import { extractBillerInfo, resolveBillerSlug } from '#server/utils/plan-helpers'
+import { extractBillerInfo, isVariableAmountPlan, resolveBillerSlug, safePrice } from '#server/utils/plan-helpers'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { customerEnquiryPayloadSchema } from '#shared/validations/coralpay.schema'
 
 export default defineEventHandler(async (event) => {
   try {
-    const body = await readBody(event)
+    // Auth Guard — customer enquiry returns user account holder details
+    const authUid
+      = event.context.user?.uid
+        || (await verifyAuthToken(event)).decodedToken.uid
 
-    // Validate payload with Zod (supports plan-based & explicit shapes)
-    const payload = customerEnquiryPayloadSchema.parse(body)
-
-    let billerSlug = payload.billerSlug
-    let productName = payload.productName
-
-    // 1. If plan-based, load plan from subscription_plans table
-    if (payload.subscriptionPlanId) {
-      const adminSupabase = createAdminSupabaseClient()
-      const { data: plan, error: planError } = await adminSupabase
-        .from('subscription_plans')
-        .select('id, name, slug, price, is_active, metadata, biller_id, billers(slug)')
-        .eq('id', payload.subscriptionPlanId)
-        .single()
-
-      if (planError || !plan) {
-        throw createError({
-          statusCode: 404,
-          message: 'Subscription plan not found',
-        })
-      }
-
-      if (!plan.is_active) {
-        throw createError({
-          statusCode: 400,
-          message: 'This subscription plan is currently inactive',
-        })
-      }
-
-      const metadata = (plan.metadata ?? {}) as PlanMetadata
-      const billerInfo = extractBillerInfo(plan.billers as any)
-      const resolvedBillerSlug = resolveBillerSlug(billerInfo, metadata)
-
-      if (!resolvedBillerSlug) {
-        throw createError({
-          statusCode: 400,
-          message: 'Unable to resolve biller slug for subscription plan',
-        })
-      }
-
-      billerSlug = resolvedBillerSlug
-      productName = metadata.coralpay?.packageSlug || plan.slug || plan.name
+    if (!authUid) {
+      return apiResponse.error('Authentication is required to perform customer enquiry', 401)
     }
 
-    // 2. Delegate to existing customerLookup service
+    const body = await readBody(event)
+    const payload = customerEnquiryPayloadSchema.parse(body)
+
+    // Load plan details from subscription_plans table
+    const adminSupabase = createAdminSupabaseClient()
+    const { data: plan, error: planError } = await adminSupabase
+      .from('subscription_plans')
+      .select('id, name, slug, price, is_active, metadata, biller_id, billers(slug)')
+      .eq('id', payload.subscriptionPlanId)
+      .single()
+
+    if (planError || !plan) {
+      throw createError({
+        statusCode: 404,
+        message: 'Subscription plan not found',
+      })
+    }
+
+    if (!plan.is_active) {
+      throw createError({
+        statusCode: 400,
+        message: 'This subscription plan is currently inactive',
+      })
+    }
+
+    const metadata = (plan.metadata ?? {}) as PlanMetadata
+    const billerInfo = extractBillerInfo(plan.billers as any)
+    const billerSlug = resolveBillerSlug(billerInfo, metadata)
+
+    if (!billerSlug) {
+      throw createError({
+        statusCode: 400,
+        message: 'Unable to resolve biller slug for subscription plan',
+      })
+    }
+
+    // Check variable amount requirement
+    const rawPrice = safePrice(plan.price)
+    const isVariable = isVariableAmountPlan(rawPrice, metadata)
+    if (isVariable && (payload.amount === undefined || payload.amount === null)) {
+      throw createError({
+        statusCode: 400,
+        message: 'An amount is required for variable-price subscription plan verification',
+      })
+    }
+
+    const productName = metadata.coralpay?.packageSlug || plan.slug || plan.name
+
+    // Delegate to customerLookup service
     const lookupResult = await customerLookup({
       customerId: payload.customerId,
-      billerSlug: billerSlug!,
+      billerSlug,
       productName,
     })
 
@@ -70,7 +82,6 @@ export default defineEventHandler(async (event) => {
       )
     }
 
-    // 3. Return normalized success response
     return apiResponse.success(
       lookupResult.responseData,
       lookupResult.message || 'Customer lookup successful',

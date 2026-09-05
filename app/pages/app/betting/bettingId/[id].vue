@@ -46,15 +46,31 @@ const state = reactive<Partial<Schema>>({
 
 const loadspinner = ref(false)
 
+const selectPlan = computed(() => {
+  if (!betPlatform.value) {
+    return []
+  }
+  return betPlatform.value.bettinPlan.map((plan) => {
+    return {
+      label: plan.name,
+      id: plan.id,
+    }
+  })
+})
+
+const selectedBet = computed(() =>
+  (betPlatform.value?.bettinPlan as Package[] | undefined)?.find(p => p.name === state.agent),
+)
+
 async function onSubmit(event: FormSubmitEvent<Schema>) {
   loadspinner.value = true
   try {
     const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
       method: 'POST',
       body: {
+        subscriptionPlanId: selectedBet.value?.id,
         customerId: event.data.id,
-        productName: event.data.agent,
-        billerId: route.params.id,
+        amount: Number(event.data.amount) || undefined,
       },
     })
 
@@ -81,22 +97,6 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
     loadspinner.value = false
   }
 }
-
-const selectPlan = computed(() => {
-  if (!betPlatform.value) {
-    return []
-  }
-  return betPlatform.value.bettinPlan.map((plan) => {
-    return {
-      label: plan.name,
-      id: plan.id,
-    }
-  })
-})
-
-const selectedBet = computed(() =>
-  (betPlatform.value?.bettinPlan as Package[] | undefined)?.find(p => p.name === state.agent),
-)
 
 function cart() {
   addToCart({

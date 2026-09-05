@@ -16,6 +16,7 @@ import type {
   CoralPayTransactionData,
 } from '#shared/types/coralpay'
 import Buffer from 'node:buffer'
+import { createError } from 'h3'
 import { isFailureCode, isPendingCode, isSuccessCode } from '#shared/types/coralpay'
 import {
   coralPayCustomerLookupPayloadSchema,
@@ -57,18 +58,34 @@ async function coralPayFetch<T>(
 
   const contentType = method === 'POST' ? 'application/json' : 'text/plain'
 
-  const response = await $fetch<CoralPayBaseResponse<T>>(`${baseUrl}${path}`, {
-    method,
-    headers: {
-      'Authorization': `Basic ${credentials}`,
-      'Content-Type': contentType,
-      'Accept': 'application/json',
-    },
-    body: body ?? undefined,
-    timeout,
-  })
+  try {
+    const response = await $fetch<CoralPayBaseResponse<T>>(`${baseUrl}${path}`, {
+      method,
+      headers: {
+        'Authorization': `Basic ${credentials}`,
+        'Content-Type': contentType,
+        'Accept': 'application/json',
+      },
+      body: body ?? undefined,
+      timeout,
+    })
 
-  return response
+    return response
+  }
+  catch (error: any) {
+    // If it's already an H3 HTTP error, rethrow directly
+    if (typeof error === 'object' && error !== null && 'statusCode' in error) {
+      throw error
+    }
+
+    console.error(`❌ [CoralPay Provider Error] Request to ${path} failed:`, error?.message || error)
+
+    throw createError({
+      statusCode: 502,
+      message: 'Payment provider (CoralPay) is temporarily unavailable. Please try again shortly.',
+      cause: error,
+    })
+  }
 }
 
 // Biller Group Methods

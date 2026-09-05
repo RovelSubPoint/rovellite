@@ -53,15 +53,31 @@ const state = reactive<Partial<Schema>>({
   price: '',
 })
 
+const selectPlan = computed(() => {
+  if (!decodeInfo.value) {
+    return []
+  }
+  return decodeInfo.value?.paytvResponse.map((plan) => {
+    return {
+      name: plan.name,
+      amount: plan.amount,
+      id: plan.id,
+      billerId: plan.billerId,
+    }
+  })
+})
+
 async function onSubmit(event: FormSubmitEvent<Schema>) {
   loadspinner.value = true
   try {
+    const selectedPlanDetails = selectPlan.value.find(plan => plan.name === event.data.plan)
+
     const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
       method: 'POST',
       body: {
+        subscriptionPlanId: selectedPlanDetails?.id,
         customerId: event.data.decoderNumber,
-        productName: event.data.plan,
-        billerSlug: route.params.slug,
+        amount: selectedPlanDetails?.amount ? Number(selectedPlanDetails.amount) : undefined,
       },
     })
 
@@ -88,20 +104,6 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
     loadspinner.value = false
   }
 }
-
-const selectPlan = computed(() => {
-  if (!decodeInfo.value) {
-    return []
-  }
-  return decodeInfo.value?.paytvResponse.map((plan) => {
-    return {
-      name: plan.name,
-      amount: plan.amount,
-      id: plan.id,
-      billerId: plan.billerId,
-    }
-  })
-})
 
 function cart() {
   const selectedPlanDetails = selectPlan.value.find(plan => plan.name === state.plan)
