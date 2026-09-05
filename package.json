@@ -39,6 +39,7 @@
     "lucide-vue-next": "^0.577.0",
     "maska": "^3.2.0",
     "nuxt": "^4.4.7",
+    "nuxt-api-shield": "1.0.0",
     "postgres": "^3.4.8",
     "tailwindcss": "^4.2.1",
     "ws": "^8.20.1",
