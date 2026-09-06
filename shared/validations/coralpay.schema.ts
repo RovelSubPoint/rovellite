@@ -52,24 +52,16 @@ export const coralPayPackageResponseSchema = coralPayBaseResponseSchema.extend({
 
 // Customer Lookup Schemas
 export const coralPayCustomerLookupPayloadSchema = z.object({
-  customerId: z.union([z.string().min(1), z.number()]),
+  customerId: z.union([z.string().min(1, { error: 'Customer ID is required' }), z.number()]),
   billerSlug: z.string().min(1, { error: 'Biller slug is required' }),
   productName: z.string().optional(),
 })
 
 export const customerEnquiryPayloadSchema = z.object({
-  subscriptionPlanId: z.uuid({ error: 'Invalid subscription plan ID' }).optional(),
+  subscriptionPlanId: z.uuid({ error: 'Invalid subscription plan ID' }),
   customerId: z.union([z.string().min(1, { error: 'Customer ID is required' }), z.number()]),
   amount: z.number().positive({ error: 'Amount must be positive' }).optional(),
-  billerSlug: z.string().optional(),
-  productName: z.string().optional(),
-}).refine(
-  data => Boolean(data.subscriptionPlanId || data.billerSlug),
-  {
-    error: 'Either subscriptionPlanId or billerSlug must be provided',
-    path: ['subscriptionPlanId'],
-  },
-)
+})
 
 export const coralPayCustomerDataSchema = z.object({
   billerName: z.string(),
