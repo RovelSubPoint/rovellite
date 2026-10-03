@@ -100,7 +100,9 @@ const state = reactive<Partial<Schema>>({
   decoderNumber: '',
 })
 
+const loading = ref(false)
 async function itemToCart(selectedItem: SubscriptionPlan) {
+  loading.value = true
   try {
     await $fetch('/api/cart/validate', {
       method: 'POST',
