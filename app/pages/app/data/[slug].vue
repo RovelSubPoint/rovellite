@@ -11,6 +11,8 @@ import ReferSlide from '@/components/slides/ReferSlide.vue'
 
 const { getUser } = useAuth()
 const { addToCart } = useAddToCart()
+const { displayedBalance } = await useWallet()
+const { format } = useCurrency()
 const toast = useToast()
 const route = useRoute()
 
@@ -128,8 +130,9 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
         amount: selectedItem.price,
       },
     })
-
+    
     cart() // push to cart store now that validation passed
+    open.value = false
   } catch (err) {
     toast.add({
       title: 'Failed to validate cart',
@@ -166,7 +169,7 @@ function slideProps(item: Slide) {
 
 <template>
   <main class="bg-white font-poppins rounded-[20px] md:p-7 relative">
-    <section class="max-w-200 mx-auto">
+    <section class="max-w-200 mx-auto rounded-t-2xl">
       <UCarousel
         v-slot="{ item }"
         dots
@@ -198,7 +201,7 @@ function slideProps(item: Slide) {
 
     <section v-else-if="subplans" class="max-w-200 mx-auto">
       <!-- form body -->
-      <div class="border border-red-500 p-4 sm:px-6">
+      <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
           <UInput
             :avatar="{
@@ -218,18 +221,19 @@ function slideProps(item: Slide) {
 
         <div class="w-full sm:max-w-lg mx-auto">
           <div class="">
-            <p class="mb-4">
-              Top Data Plans
+            <p class="mb-2 font-semibold text-[#4D5155]">
+              Top Up Data
             </p>
-            <UTabs :items="dataItemsTab" variant="link" class="w-full border border-red-400 mb-4">
+            <UTabs :items="dataItemsTab" variant="link" class="w-full mb-2.5">
               <template #weekly>
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-2">
-                  <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
+                  <!-- <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
                     <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3 text-black">
                       <p>{{ plans.name }}</p>
                       <p>{{ plans.price }}</p>
                     </div>
-                  </UButton>
+                  </UButton> -->
+                  plans for weekly data here
                 </div>
               </template>
               <template #daily>
@@ -237,17 +241,18 @@ function slideProps(item: Slide) {
                   <div class="space-y-2.5">
                     <div class="flex justify-between items-center">
                       <h4>Service Provider</h4>
-                      <span class="">
+                      <span class="flex items-center gap-2">
                         <NuxtImg src="/images/rs-placeholder.png" class="w-10 h-10" alt="placeholder" />
+                        <p class="text-[#676A6D] font-bold">Data</p>
                       </span>
                     </div>
-                    <div class="flex justify-between items-center">
+                    <div class="flex justify-between gap-4 items-center">
                       <h4>Package</h4>
-                      <h4>{{ plan?.name }}</h4>
+                      <h4 class="text-[#676A6D] font-bold text-ellipsis truncate text-nowrap">{{ plan?.name }}</h4>
                     </div>
                     <div class="flex justify-between items-center">
                       <h4>Phone Number</h4>
-                      <h4>{{ state.phoneNumber }}</h4>
+                      <h4 class="text-[#676A6D] font-bold">{{ state.phoneNumber }}</h4>
                     </div>
                     <div class="flex justify-between items-center">
                       <h4>Save Beneficiary</h4>
@@ -263,34 +268,47 @@ function slideProps(item: Slide) {
                     <div class="flex justify-between items-center">
                       <h4>Amount</h4>
                       <span class="text-primary">
+                        <!-- {{ format(plan?.price) }} -->
                         {{ plan?.price }}
                       </span>
                     </div>
                     <USeparator />
-                    <div class="border flex gap-4">
-                      <UButton @click="plan && itemToCart(plan)" :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 justify-center" :loading="loading"
+
+                    <div class="bg-[#F9F9FB] flex justify-between items-center p-3 rounded-lg">
+                      <h4>Wallet Balance</h4>
+                      <span class="text-[#676A6D] font-bold">
+                        {{ displayedBalance }}
+                      </span>
+                    </div>
+                    <div class="flex sm:items-start gap-4">
+                      <UButton @click="plan && itemToCart(plan)" :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading"
   :label="loading ? 'Adding...' : 'Add to Cart'" /> 
-                      <UButton class="rounded-full flex-1 justify-center" size="xl">Pay Now</UButton>
+                      <UButton class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" size="xl">Pay Now</UButton>
                     </div>
                   </div>
                 </DefineFormTemplate>
-                <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-2">
-                  <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
-                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3 text-black">
+                <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-2">
+                  <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border-2 border-secondary-200 hover:border-primary rounded-sm p-4 bg-transparent">
+                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-2 text-black w-full">
                       <p>{{ plans.name }}</p>
                       <p>{{ plans.price }}</p>
                     </div>
                   </UButton>
                 </div>
-                <UModal v-if="isDesktop" v-model:open="open">
+                <UModal v-if="isDesktop" v-model:open="open" :close="{
+                    color: 'primary',
+                    icon: 'i-lucide-circle-x',
+                    variant: 'ghost',
+                    class: 'rounded-full',
+                  }" :ui="{ header: 'min-h-min', close: 'absolute top-4 inset-s-4 w-fit' }">
                   <template #body>
                     <ReuseFormTemplate :plan="selectedPlan" />
                   </template>
                 </UModal>
 
                 <UDrawer
-                  v-else v-model:open="open" :ui="{ actions: 'border m-0' }" :close="{
-                    color: 'primary',
+                  v-else v-model:open="open" :ui="{ actions: 'm-0' }" :close="{
+                    color: 'neutral',
                     icon: 'i-lucide-circle-x',
                     variant: 'ghost',
                     class: 'rounded-full',
