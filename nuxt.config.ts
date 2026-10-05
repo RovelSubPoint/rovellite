@@ -2,7 +2,17 @@
 import process from 'node:process'
 
 export default defineNuxtConfig({
-  modules: ['@nuxt/eslint', '@nuxt/ui', '@nuxtjs/google-fonts', '@nuxt/fonts', '@nuxt/image', '@pinia/nuxt', '@vueuse/nuxt', 'nuxt-echarts'],
+  modules: [
+    '@nuxt/eslint',
+    '@nuxt/ui',
+    '@nuxtjs/google-fonts',
+    '@nuxt/fonts',
+    '@nuxt/image',
+    '@pinia/nuxt',
+    '@vueuse/nuxt',
+    'nuxt-echarts',
+    'nuxt-api-shield',
+  ],
   // configuration for components in pages folders
   pages: {
     pattern: ['**/*.vue', '!**/components/**'],
@@ -61,7 +71,7 @@ export default defineNuxtConfig({
     colorMode: false,
   },
   runtimeConfig: {
-    apisecret: '1234567',
+    siteUrl: process.env.NUXT_SITE_URL ?? '',
     CORALPAY_USERNAME: process.env.CORALPAY_USERNAME,
     CORALPAY_PASSWORD: process.env.CORALPAY_PASSWORD,
     SECRET_KEY: process.env.PAYSTACK_SECRET_KEY,
@@ -80,6 +90,11 @@ export default defineNuxtConfig({
 
     // Supabase SERVICE ROLE (server only)
     supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
+
+    // Cloudinary (server only — the API secret must never reach the client)
+    cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME ?? '',
+    cloudinaryApiKey: process.env.CLOUDINARY_API_KEY ?? '',
+    cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET ?? '',
 
     public: {
       firebase: {
@@ -121,6 +136,10 @@ export default defineNuxtConfig({
         driver: process.env.REDIS_URL ? 'redis' : 'memory',
         ...(process.env.REDIS_URL ? { url: process.env.REDIS_URL } : {}),
       },
+      shield: {
+        driver: process.env.REDIS_URL ? 'redis' : 'memory',
+        ...(process.env.REDIS_URL ? { url: process.env.REDIS_URL } : {}),
+      },
     },
   },
   vite: {
@@ -155,5 +174,28 @@ export default defineNuxtConfig({
     },
     preload: true,
     // display: 'swap',
+  },
+
+  nuxtApiShield: {
+    limit: {
+      max: 100,
+      duration: 60,
+      ban: 300,
+    },
+    security: {
+      trustXForwardedFor: true,
+    },
+    routes: [
+      { path: '/api/auth/login', max: 5, duration: 60, ban: 300 },
+      { path: '/api/auth/signup', max: 3, duration: 60, ban: 300 },
+      { path: '/api/auth/forgot-password', max: 3, duration: 60, ban: 300 },
+      { path: '/api/bvn/verify', max: 3, duration: 60, ban: 300 },
+      { path: '/api/checkout', max: 20, duration: 60, ban: 300 },
+      { path: '/api/virtual-account/*', pattern: true, max: 20, duration: 60, ban: 300 },
+      { path: '/api/webhook/palmpay', max: 50, duration: 60, ban: 300 },
+      { path: '/api/user/avatar', max: 10, duration: 60, ban: 300 },
+      { path: '/api/user/change-password', max: 5, duration: 60, ban: 300 },
+      { path: '/api/user/delete-account', max: 3, duration: 60, ban: 300 },
+    ],
   },
 })
