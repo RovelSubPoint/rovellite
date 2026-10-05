@@ -13,26 +13,26 @@ if (!siteUrl) {
 }
 
 export default defineEventHandler((event) => {
-  // 1. Skip Nuxt internals
+  // Skip Nuxt internals
   if (event.path.startsWith('/_nuxt'))
     return
 
-  // 2. Skip PalmPay webhook — legitimately cross-origin, uses RSA signature auth
+  // Skip PalmPay webhook — legitimately cross-origin, uses RSA signature auth
   if (event.path.startsWith('/api/webhook/'))
     return
 
-  // 3. Only enforce on state-mutating methods
+  // Only enforce on state-mutating methods
   if (!MUTATING_METHODS.has(event.method))
     return
 
   const origin = getHeader(event, 'origin')
 
-  // 4. No Origin header → internal server-side $fetch within Nitro — safe, skip
+  // No Origin header → internal server-side $fetch within Nitro — safe, skip
   if (!origin)
     return
 
   try {
-    // 5. Resolve the expected host inside try so a malformed siteUrl is caught:
+    // Resolve the expected host inside try so a malformed siteUrl is caught:
     //    - Prefer the explicit siteUrl from runtimeConfig (set via NUXT_SITE_URL)
     //    - Fall back to x-forwarded-host (Vercel / reverse proxies) then raw Host
     const expectedHost = siteUrl

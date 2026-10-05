@@ -4,6 +4,16 @@ const whitespaceRegex = /\s+/
 const phoneCleanupRegex = /[^0-9+]/g
 const nigerianPhoneRegex = /^\+234\d{10}$/
 
+// Password policy — shared by signup and change-password so the two cannot drift
+export const strongPasswordSchema = z.string({ message: 'Password is required' })
+  .trim()
+  .min(8, 'Password must be at least 8 characters')
+  .max(12, 'Password cannot exceed 12 characters')
+  .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
+  .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
+  .regex(/\d/, 'Password must contain at least one number')
+  .regex(/[^A-Z0-9]/i, 'Password must contain at least one special character')
+
 // signup validation schema
 export const signupSchema = z.object({
   email: z.email({ message: 'Valid email is required' })
@@ -58,14 +68,7 @@ export const signupSchema = z.object({
     .optional()
     .or(z.literal('')),
 
-  password: z.string({ message: 'Password is required' })
-    .trim()
-    .min(8, 'Password must be at least 8 characters')
-    .max(12, 'Password cannot exceed 12 characters')
-    .regex(/[A-Z]/, 'Password must contain at least one uppercase letter')
-    .regex(/[a-z]/, 'Password must contain at least one lowercase letter')
-    .regex(/\d/, 'Password must contain at least one number')
-    .regex(/[^A-Z0-9]/i, 'Password must contain at least one special character'),
+  password: strongPasswordSchema,
 
   confirmPassword: z.string({ message: 'Confirm password is required' }).trim(),
 }).refine(data => data.password === data.confirmPassword, {
@@ -93,3 +96,15 @@ export const forgotPasswordSchema = z.object({
 })
 
 export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>
+
+// change password validation schema
+export const changePasswordSchema = z.object({
+  currentPassword: z.string({ message: 'Current password is required' })
+    .min(1, 'Current password is required'),
+  newPassword: strongPasswordSchema,
+}).refine(data => data.currentPassword !== data.newPassword, {
+  message: 'New password must be different from your current password',
+  path: ['newPassword'],
+})
+
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>

@@ -91,6 +91,11 @@ export default defineNuxtConfig({
     // Supabase SERVICE ROLE (server only)
     supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY,
 
+    // Cloudinary (server only — the API secret must never reach the client)
+    cloudinaryCloudName: process.env.CLOUDINARY_CLOUD_NAME ?? '',
+    cloudinaryApiKey: process.env.CLOUDINARY_API_KEY ?? '',
+    cloudinaryApiSecret: process.env.CLOUDINARY_API_SECRET ?? '',
+
     public: {
       firebase: {
         apiKey: process.env.FIREBASE_API_KEY,
@@ -188,6 +193,9 @@ export default defineNuxtConfig({
       { path: '/api/checkout', max: 20, duration: 60, ban: 300 },
       { path: '/api/virtual-account/*', pattern: true, max: 20, duration: 60, ban: 300 },
       { path: '/api/webhook/palmpay', max: 50, duration: 60, ban: 300 },
+      { path: '/api/user/avatar', max: 10, duration: 60, ban: 300 },
+      { path: '/api/user/change-password', max: 5, duration: 60, ban: 300 },
+      { path: '/api/user/delete-account', max: 3, duration: 60, ban: 300 },
     ],
   },
 })
