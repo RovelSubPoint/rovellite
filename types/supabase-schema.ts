@@ -1,16 +1,16 @@
-export type Json =
-  | string
-  | number
-  | boolean
-  | null
-  | { [key: string]: Json | undefined }
-  | Json[]
+export type Json
+  = | string
+    | number
+    | boolean
+    | null
+    | { [key: string]: Json | undefined }
+    | Json[]
 
-export type Database = {
+export interface Database {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: "12.2.12 (cd3cf9e)"
+    PostgrestVersion: '12.2.12 (cd3cf9e)'
   }
   graphql_public: {
     Tables: {
@@ -94,7 +94,7 @@ export type Database = {
           name_match_percentage: string | null
           name_match_result: string | null
           palmpay_response: Json | null
-          status: Database["public"]["Enums"]["bvn_verification_status"]
+          status: Database['public']['Enums']['bvn_verification_status']
           updated_at: string | null
           user_id: string
         }
@@ -107,7 +107,7 @@ export type Database = {
           name_match_percentage?: string | null
           name_match_result?: string | null
           palmpay_response?: Json | null
-          status?: Database["public"]["Enums"]["bvn_verification_status"]
+          status?: Database['public']['Enums']['bvn_verification_status']
           updated_at?: string | null
           user_id: string
         }
@@ -120,17 +120,17 @@ export type Database = {
           name_match_percentage?: string | null
           name_match_result?: string | null
           palmpay_response?: Json | null
-          status?: Database["public"]["Enums"]["bvn_verification_status"]
+          status?: Database['public']['Enums']['bvn_verification_status']
           updated_at?: string | null
           user_id?: string
         }
         Relationships: [
           {
-            foreignKeyName: "bvn_verifications_user_id_fkey"
-            columns: ["user_id"]
+            foreignKeyName: 'bvn_verifications_user_id_fkey'
+            columns: ['user_id']
             isOneToOne: true
-            referencedRelation: "profiles"
-            referencedColumns: ["user_id"]
+            referencedRelation: 'profiles'
+            referencedColumns: ['user_id']
           },
         ]
       }
@@ -167,18 +167,18 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "cart_items_cart_id_fkey"
-            columns: ["cart_id"]
+            foreignKeyName: 'cart_items_cart_id_fkey'
+            columns: ['cart_id']
             isOneToOne: false
-            referencedRelation: "carts"
-            referencedColumns: ["id"]
+            referencedRelation: 'carts'
+            referencedColumns: ['id']
           },
           {
-            foreignKeyName: "cart_items_plan_id_fkey"
-            columns: ["plan_id"]
+            foreignKeyName: 'cart_items_plan_id_fkey'
+            columns: ['plan_id']
             isOneToOne: false
-            referencedRelation: "subscription_plans"
-            referencedColumns: ["id"]
+            referencedRelation: 'subscription_plans'
+            referencedColumns: ['id']
           },
         ]
       }
@@ -212,7 +212,7 @@ export type Database = {
           id: string
           idempotency_key: string
           plan_id: string
-          status: Database["public"]["Enums"]["order_status"]
+          status: Database['public']['Enums']['order_status']
           target_identifier: string
           updated_at: string
           user_id: string
@@ -228,7 +228,7 @@ export type Database = {
           id?: string
           idempotency_key: string
           plan_id: string
-          status?: Database["public"]["Enums"]["order_status"]
+          status?: Database['public']['Enums']['order_status']
           target_identifier: string
           updated_at?: string
           user_id: string
@@ -244,7 +244,7 @@ export type Database = {
           id?: string
           idempotency_key?: string
           plan_id?: string
-          status?: Database["public"]["Enums"]["order_status"]
+          status?: Database['public']['Enums']['order_status']
           target_identifier?: string
           updated_at?: string
           user_id?: string
@@ -254,18 +254,18 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "orders_plan_id_fkey"
-            columns: ["plan_id"]
+            foreignKeyName: 'orders_plan_id_fkey'
+            columns: ['plan_id']
             isOneToOne: false
-            referencedRelation: "subscription_plans"
-            referencedColumns: ["id"]
+            referencedRelation: 'subscription_plans'
+            referencedColumns: ['id']
           },
           {
-            foreignKeyName: "orders_user_id_fkey"
-            columns: ["user_id"]
+            foreignKeyName: 'orders_user_id_fkey'
+            columns: ['user_id']
             isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["user_id"]
+            referencedRelation: 'profiles'
+            referencedColumns: ['user_id']
           },
         ]
       }
@@ -280,8 +280,8 @@ export type Database = {
           location: string
           phone: string
           referred_by: string | null
-          role: Database["public"]["Enums"]["user_role"]
-          status: Database["public"]["Enums"]["user_status"]
+          role: Database['public']['Enums']['user_role']
+          status: Database['public']['Enums']['user_status']
           updated_at: string
           user_id: string
           verified: boolean
@@ -296,8 +296,8 @@ export type Database = {
           location: string
           phone: string
           referred_by?: string | null
-          role?: Database["public"]["Enums"]["user_role"]
-          status?: Database["public"]["Enums"]["user_status"]
+          role?: Database['public']['Enums']['user_role']
+          status?: Database['public']['Enums']['user_status']
           updated_at?: string
           user_id: string
           verified?: boolean
@@ -312,8 +312,8 @@ export type Database = {
           location?: string
           phone?: string
           referred_by?: string | null
-          role?: Database["public"]["Enums"]["user_role"]
-          status?: Database["public"]["Enums"]["user_status"]
+          role?: Database['public']['Enums']['user_role']
+          status?: Database['public']['Enums']['user_status']
           updated_at?: string
           user_id?: string
           verified?: boolean
@@ -341,18 +341,18 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "referrals_inviter_user_id_fkey"
-            columns: ["inviter_user_id"]
+            foreignKeyName: 'referrals_inviter_user_id_fkey'
+            columns: ['inviter_user_id']
             isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["user_id"]
+            referencedRelation: 'profiles'
+            referencedColumns: ['user_id']
           },
           {
-            foreignKeyName: "referrals_referred_user_id_fkey"
-            columns: ["referred_user_id"]
+            foreignKeyName: 'referrals_referred_user_id_fkey'
+            columns: ['referred_user_id']
             isOneToOne: true
-            referencedRelation: "profiles"
-            referencedColumns: ["user_id"]
+            referencedRelation: 'profiles'
+            referencedColumns: ['user_id']
           },
         ]
       }
@@ -365,7 +365,7 @@ export type Database = {
           metadata: Json | null
           name: string
           price: number
-          service_provider: Database["public"]["Enums"]["service_provider"]
+          service_provider: Database['public']['Enums']['service_provider']
           slug: string | null
           updated_at: string
         }
@@ -377,7 +377,7 @@ export type Database = {
           metadata?: Json | null
           name: string
           price: number
-          service_provider: Database["public"]["Enums"]["service_provider"]
+          service_provider: Database['public']['Enums']['service_provider']
           slug?: string | null
           updated_at?: string
         }
@@ -389,17 +389,17 @@ export type Database = {
           metadata?: Json | null
           name?: string
           price?: number
-          service_provider?: Database["public"]["Enums"]["service_provider"]
+          service_provider?: Database['public']['Enums']['service_provider']
           slug?: string | null
           updated_at?: string
         }
         Relationships: [
           {
-            foreignKeyName: "subscription_plans_biller_id_fkey"
-            columns: ["biller_id"]
+            foreignKeyName: 'subscription_plans_biller_id_fkey'
+            columns: ['biller_id']
             isOneToOne: false
-            referencedRelation: "billers"
-            referencedColumns: ["id"]
+            referencedRelation: 'billers'
+            referencedColumns: ['id']
           },
         ]
       }
@@ -445,25 +445,25 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "fk_wallet_user_match"
-            columns: ["wallet_id", "user_id"]
+            foreignKeyName: 'fk_wallet_user_match'
+            columns: ['wallet_id', 'user_id']
             isOneToOne: false
-            referencedRelation: "wallets"
-            referencedColumns: ["id", "user_id"]
+            referencedRelation: 'wallets'
+            referencedColumns: ['id', 'user_id']
           },
           {
-            foreignKeyName: "transactions_user_id_fkey"
-            columns: ["user_id"]
+            foreignKeyName: 'transactions_user_id_fkey'
+            columns: ['user_id']
             isOneToOne: false
-            referencedRelation: "profiles"
-            referencedColumns: ["user_id"]
+            referencedRelation: 'profiles'
+            referencedColumns: ['user_id']
           },
           {
-            foreignKeyName: "transactions_wallet_id_fkey"
-            columns: ["wallet_id"]
+            foreignKeyName: 'transactions_wallet_id_fkey'
+            columns: ['wallet_id']
             isOneToOne: false
-            referencedRelation: "wallets"
-            referencedColumns: ["id"]
+            referencedRelation: 'wallets'
+            referencedColumns: ['id']
           },
         ]
       }
@@ -506,11 +506,11 @@ export type Database = {
         }
         Relationships: [
           {
-            foreignKeyName: "fk_virtual_accounts_user_id"
-            columns: ["user_id"]
+            foreignKeyName: 'fk_virtual_accounts_user_id'
+            columns: ['user_id']
             isOneToOne: true
-            referencedRelation: "profiles"
-            referencedColumns: ["user_id"]
+            referencedRelation: 'profiles'
+            referencedColumns: ['user_id']
           },
         ]
       }
@@ -520,7 +520,7 @@ export type Database = {
           created_at: string
           currency: string
           id: string
-          status: Database["public"]["Enums"]["user_status"]
+          status: Database['public']['Enums']['user_status']
           updated_at: string
           user_id: string
         }
@@ -529,7 +529,7 @@ export type Database = {
           created_at?: string
           currency?: string
           id?: string
-          status?: Database["public"]["Enums"]["user_status"]
+          status?: Database['public']['Enums']['user_status']
           updated_at?: string
           user_id: string
         }
@@ -538,17 +538,17 @@ export type Database = {
           created_at?: string
           currency?: string
           id?: string
-          status?: Database["public"]["Enums"]["user_status"]
+          status?: Database['public']['Enums']['user_status']
           updated_at?: string
           user_id?: string
         }
         Relationships: [
           {
-            foreignKeyName: "wallets_user_id_fkey"
-            columns: ["user_id"]
+            foreignKeyName: 'wallets_user_id_fkey'
+            columns: ['user_id']
             isOneToOne: true
-            referencedRelation: "profiles"
-            referencedColumns: ["user_id"]
+            referencedRelation: 'profiles'
+            referencedColumns: ['user_id']
           },
         ]
       }
@@ -569,12 +569,12 @@ export type Database = {
         }
         Returns: undefined
       }
-      get_referral_lineage: { Args: { p_inviter: string }; Returns: Json }
+      get_referral_lineage: { Args: { p_inviter: string }, Returns: Json }
       increment_balance: {
-        Args: { p_amount: number; p_user_id: string }
+        Args: { p_amount: number, p_user_id: string }
         Returns: number
       }
-      introspect_user_tables: { Args: never; Returns: Json }
+      introspect_user_tables: { Args: never, Returns: Json }
       process_cart_checkout: {
         Args: {
           p_items: Json
@@ -604,142 +604,142 @@ export type Database = {
       }
       sync_profile_with_wallet:
         | {
-            Args: {
-              p_avatar_url?: string
-              p_bio?: string
-              p_email: string
-              p_full_name: string
-              p_invite_code?: string
-              p_location?: string
-              p_phone?: string
-              p_profile_status?: Database["public"]["Enums"]["user_status"]
-              p_referral_lineage?: Json
-              p_referred_by?: string
-              p_role?: Database["public"]["Enums"]["user_role"]
-              p_user_id: string
-              p_verified?: boolean
-              p_wallet_balance?: number
-              p_wallet_currency?: string
-              p_wallet_status?: Database["public"]["Enums"]["user_status"]
-            }
-            Returns: {
-              avatar_url: string | null
-              bio: string | null
-              created_at: string
-              email: string
-              full_name: string
-              invite_code: string
-              location: string
-              phone: string
-              referred_by: string | null
-              role: Database["public"]["Enums"]["user_role"]
-              status: Database["public"]["Enums"]["user_status"]
-              updated_at: string
-              user_id: string
-              verified: boolean
-            }
-            SetofOptions: {
-              from: "*"
-              to: "profiles"
-              isOneToOne: true
-              isSetofReturn: false
-            }
+          Args: {
+            p_avatar_url?: string
+            p_bio?: string
+            p_email: string
+            p_full_name: string
+            p_invite_code?: string
+            p_location?: string
+            p_phone?: string
+            p_profile_status?: Database['public']['Enums']['user_status']
+            p_referral_lineage?: Json
+            p_referred_by?: string
+            p_role?: Database['public']['Enums']['user_role']
+            p_user_id: string
+            p_verified?: boolean
+            p_wallet_balance?: number
+            p_wallet_currency?: string
+            p_wallet_status?: Database['public']['Enums']['user_status']
           }
+          Returns: {
+            avatar_url: string | null
+            bio: string | null
+            created_at: string
+            email: string
+            full_name: string
+            invite_code: string
+            location: string
+            phone: string
+            referred_by: string | null
+            role: Database['public']['Enums']['user_role']
+            status: Database['public']['Enums']['user_status']
+            updated_at: string
+            user_id: string
+            verified: boolean
+          }
+          SetofOptions: {
+            from: '*'
+            to: 'profiles'
+            isOneToOne: true
+            isSetofReturn: false
+          }
+        }
         | {
-            Args: {
-              p_avatar_url?: string
-              p_bio?: string
-              p_email: string
-              p_full_name: string
-              p_location?: string
-              p_phone?: string
-              p_profile_status?: Database["public"]["Enums"]["user_status"]
-              p_referred_by?: string
-              p_role?: Database["public"]["Enums"]["user_role"]
-              p_user_id: string
-              p_verified?: boolean
-              p_wallet_balance?: number
-              p_wallet_currency?: string
-              p_wallet_status?: Database["public"]["Enums"]["user_status"]
-            }
-            Returns: {
-              avatar_url: string | null
-              bio: string | null
-              created_at: string
-              email: string
-              full_name: string
-              invite_code: string
-              location: string
-              phone: string
-              referred_by: string | null
-              role: Database["public"]["Enums"]["user_role"]
-              status: Database["public"]["Enums"]["user_status"]
-              updated_at: string
-              user_id: string
-              verified: boolean
-            }
-            SetofOptions: {
-              from: "*"
-              to: "profiles"
-              isOneToOne: true
-              isSetofReturn: false
-            }
+          Args: {
+            p_avatar_url?: string
+            p_bio?: string
+            p_email: string
+            p_full_name: string
+            p_location?: string
+            p_phone?: string
+            p_profile_status?: Database['public']['Enums']['user_status']
+            p_referred_by?: string
+            p_role?: Database['public']['Enums']['user_role']
+            p_user_id: string
+            p_verified?: boolean
+            p_wallet_balance?: number
+            p_wallet_currency?: string
+            p_wallet_status?: Database['public']['Enums']['user_status']
           }
+          Returns: {
+            avatar_url: string | null
+            bio: string | null
+            created_at: string
+            email: string
+            full_name: string
+            invite_code: string
+            location: string
+            phone: string
+            referred_by: string | null
+            role: Database['public']['Enums']['user_role']
+            status: Database['public']['Enums']['user_status']
+            updated_at: string
+            user_id: string
+            verified: boolean
+          }
+          SetofOptions: {
+            from: '*'
+            to: 'profiles'
+            isOneToOne: true
+            isSetofReturn: false
+          }
+        }
         | {
-            Args: {
-              p_avatar_url?: string
-              p_bio?: string
-              p_email: string
-              p_full_name: string
-              p_invite_code?: string
-              p_location?: string
-              p_phone?: string
-              p_profile_status?: Database["public"]["Enums"]["user_status"]
-              p_role?: Database["public"]["Enums"]["user_role"]
-              p_used_invite_code?: string
-              p_user_id: string
-              p_verified?: boolean
-              p_wallet_balance?: number
-              p_wallet_currency?: string
-              p_wallet_status?: Database["public"]["Enums"]["user_status"]
-            }
-            Returns: {
-              avatar_url: string | null
-              bio: string | null
-              created_at: string
-              email: string
-              full_name: string
-              invite_code: string
-              location: string
-              phone: string
-              referred_by: string | null
-              role: Database["public"]["Enums"]["user_role"]
-              status: Database["public"]["Enums"]["user_status"]
-              updated_at: string
-              user_id: string
-              verified: boolean
-            }
-            SetofOptions: {
-              from: "*"
-              to: "profiles"
-              isOneToOne: true
-              isSetofReturn: false
-            }
+          Args: {
+            p_avatar_url?: string
+            p_bio?: string
+            p_email: string
+            p_full_name: string
+            p_invite_code?: string
+            p_location?: string
+            p_phone?: string
+            p_profile_status?: Database['public']['Enums']['user_status']
+            p_role?: Database['public']['Enums']['user_role']
+            p_used_invite_code?: string
+            p_user_id: string
+            p_verified?: boolean
+            p_wallet_balance?: number
+            p_wallet_currency?: string
+            p_wallet_status?: Database['public']['Enums']['user_status']
           }
+          Returns: {
+            avatar_url: string | null
+            bio: string | null
+            created_at: string
+            email: string
+            full_name: string
+            invite_code: string
+            location: string
+            phone: string
+            referred_by: string | null
+            role: Database['public']['Enums']['user_role']
+            status: Database['public']['Enums']['user_status']
+            updated_at: string
+            user_id: string
+            verified: boolean
+          }
+          SetofOptions: {
+            from: '*'
+            to: 'profiles'
+            isOneToOne: true
+            isSetofReturn: false
+          }
+        }
     }
     Enums: {
       bvn_verification_status:
-        | "pending"
-        | "processing"
-        | "verified"
-        | "name_mismatch"
-        | "bvn_invalid"
-        | "service_error"
-        | "failed"
-      order_status: "PENDING_FULFILLMENT" | "COMPLETED" | "FAILED"
-      service_provider: "CORALPAY" | "SOCHITEL"
-      user_role: "user" | "admin"
-      user_status: "active" | "suspended" | "blocked"
+        | 'pending'
+        | 'processing'
+        | 'verified'
+        | 'name_mismatch'
+        | 'bvn_invalid'
+        | 'service_error'
+        | 'failed'
+      order_status: 'PENDING_FULFILLMENT' | 'COMPLETED' | 'FAILED'
+      service_provider: 'CORALPAY' | 'SOCHITEL'
+      user_role: 'user' | 'admin'
+      user_status: 'active' | 'suspended' | 'blocked'
     }
     CompositeTypes: {
       [_ in never]: never
@@ -747,121 +747,121 @@ export type Database = {
   }
 }
 
-type DatabaseWithoutInternals = Omit<Database, "__InternalSupabase">
+type DatabaseWithoutInternals = Omit<Database, '__InternalSupabase'>
 
-type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, "public">]
+type DefaultSchema = DatabaseWithoutInternals[Extract<keyof Database, 'public'>]
 
 export type Tables<
   DefaultSchemaTableNameOrOptions extends
-    | keyof (DefaultSchema["Tables"] & DefaultSchema["Views"])
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof (DefaultSchema['Tables'] & DefaultSchema['Views'])
+  | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
-        DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])
+    ? keyof (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables']
+      & DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Views'])
     : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
-  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"] &
-      DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Views"])[TableName] extends {
+  ? (DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables']
+    & DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Views'])[TableName] extends {
       Row: infer R
     }
-    ? R
-    : never
-  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema["Tables"] &
-        DefaultSchema["Views"])
-    ? (DefaultSchema["Tables"] &
-        DefaultSchema["Views"])[DefaultSchemaTableNameOrOptions] extends {
-        Row: infer R
-      }
       ? R
       : never
+  : DefaultSchemaTableNameOrOptions extends keyof (DefaultSchema['Tables']
+    & DefaultSchema['Views'])
+    ? (DefaultSchema['Tables']
+      & DefaultSchema['Views'])[DefaultSchemaTableNameOrOptions] extends {
+        Row: infer R
+      }
+        ? R
+        : never
     : never
 
 export type TablesInsert<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof DefaultSchema['Tables']
+  | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables']
     : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
-  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Insert: infer I
-    }
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'][TableName] extends {
+    Insert: infer I
+  }
     ? I
     : never
-  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
-    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Insert: infer I
-      }
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema['Tables']
+    ? DefaultSchema['Tables'][DefaultSchemaTableNameOrOptions] extends {
+      Insert: infer I
+    }
       ? I
       : never
     : never
 
 export type TablesUpdate<
   DefaultSchemaTableNameOrOptions extends
-    | keyof DefaultSchema["Tables"]
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof DefaultSchema['Tables']
+  | { schema: keyof DatabaseWithoutInternals },
   TableName extends (DefaultSchemaTableNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"]
+    ? keyof DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables']
     : never) = never,
 > = DefaultSchemaTableNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
-  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions["schema"]]["Tables"][TableName] extends {
-      Update: infer U
-    }
+  ? DatabaseWithoutInternals[DefaultSchemaTableNameOrOptions['schema']]['Tables'][TableName] extends {
+    Update: infer U
+  }
     ? U
     : never
-  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema["Tables"]
-    ? DefaultSchema["Tables"][DefaultSchemaTableNameOrOptions] extends {
-        Update: infer U
-      }
+  : DefaultSchemaTableNameOrOptions extends keyof DefaultSchema['Tables']
+    ? DefaultSchema['Tables'][DefaultSchemaTableNameOrOptions] extends {
+      Update: infer U
+    }
       ? U
       : never
     : never
 
 export type Enums<
   DefaultSchemaEnumNameOrOptions extends
-    | keyof DefaultSchema["Enums"]
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof DefaultSchema['Enums']
+  | { schema: keyof DatabaseWithoutInternals },
   EnumName extends (DefaultSchemaEnumNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"]
+    ? keyof DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions['schema']]['Enums']
     : never) = never,
 > = DefaultSchemaEnumNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
-  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions["schema"]]["Enums"][EnumName]
-  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema["Enums"]
-    ? DefaultSchema["Enums"][DefaultSchemaEnumNameOrOptions]
+  ? DatabaseWithoutInternals[DefaultSchemaEnumNameOrOptions['schema']]['Enums'][EnumName]
+  : DefaultSchemaEnumNameOrOptions extends keyof DefaultSchema['Enums']
+    ? DefaultSchema['Enums'][DefaultSchemaEnumNameOrOptions]
     : never
 
 export type CompositeTypes<
   PublicCompositeTypeNameOrOptions extends
-    | keyof DefaultSchema["CompositeTypes"]
-    | { schema: keyof DatabaseWithoutInternals },
+  | keyof DefaultSchema['CompositeTypes']
+  | { schema: keyof DatabaseWithoutInternals },
   CompositeTypeName extends (PublicCompositeTypeNameOrOptions extends {
     schema: keyof DatabaseWithoutInternals
   }
-    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"]
+    ? keyof DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions['schema']]['CompositeTypes']
     : never) = never,
 > = PublicCompositeTypeNameOrOptions extends {
   schema: keyof DatabaseWithoutInternals
 }
-  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions["schema"]]["CompositeTypes"][CompositeTypeName]
-  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema["CompositeTypes"]
-    ? DefaultSchema["CompositeTypes"][PublicCompositeTypeNameOrOptions]
+  ? DatabaseWithoutInternals[PublicCompositeTypeNameOrOptions['schema']]['CompositeTypes'][CompositeTypeName]
+  : PublicCompositeTypeNameOrOptions extends keyof DefaultSchema['CompositeTypes']
+    ? DefaultSchema['CompositeTypes'][PublicCompositeTypeNameOrOptions]
     : never
 
 export const Constants = {
@@ -871,18 +871,18 @@ export const Constants = {
   public: {
     Enums: {
       bvn_verification_status: [
-        "pending",
-        "processing",
-        "verified",
-        "name_mismatch",
-        "bvn_invalid",
-        "service_error",
-        "failed",
+        'pending',
+        'processing',
+        'verified',
+        'name_mismatch',
+        'bvn_invalid',
+        'service_error',
+        'failed',
       ],
-      order_status: ["PENDING_FULFILLMENT", "COMPLETED", "FAILED"],
-      service_provider: ["CORALPAY", "SOCHITEL"],
-      user_role: ["user", "admin"],
-      user_status: ["active", "suspended", "blocked"],
+      order_status: ['PENDING_FULFILLMENT', 'COMPLETED', 'FAILED'],
+      service_provider: ['CORALPAY', 'SOCHITEL'],
+      user_role: ['user', 'admin'],
+      user_status: ['active', 'suspended', 'blocked'],
     },
   },
 } as const
