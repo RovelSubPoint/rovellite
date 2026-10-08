@@ -3,7 +3,7 @@ import type { FormSubmitEvent } from '@nuxt/ui'
 import { z } from 'zod'
 
 const { getUser } = useAuth()
-const { addToCart } = useAddToCart()
+// const { addToCart } = useAddToCart()
 const route = useRoute()
 const toast = useToast()
 
@@ -49,7 +49,7 @@ const { data: airtimeResult, error: fetcherror, refresh, status } = await useLaz
 //   }, { immediate: true })
 // }
 
-const airtimeInfo = computed(() => {
+const _airtimeInfo = computed(() => {
   // 1. Guard against null or empty data
   if (!airtimeResult.value || !airtimeResult.value.airtimeplan?.length) {
     return null
@@ -65,17 +65,17 @@ const airtimeInfo = computed(() => {
   }
 })
 
-function cart() {
-  addToCart({
-    productName: airtimeInfo.value?.productName as string,
-    productId: airtimeInfo.value?.id as number,
-    amount: Number(state.amount),
-    billerId: airtimeInfo.value?.billerId as number,
-    customerReference: state.phoneNumber as string,
-    image: airtimeResult.value?.image,
-    quantity: 1,
-  })
-}
+// function cart() {
+//   addToCart({
+//     productName: airtimeInfo.value?.productName as string,
+//     productId: airtimeInfo.value?.id,
+//     amount: Number(state.amount),
+//     billerId: airtimeInfo.value?.billerId as number,
+//     customerReference: state.phoneNumber as string,
+//     image: airtimeResult.value?.image,
+//     quantity: 1,
+//   })
+// }
 
 // loading state for add to cart button
 // const loading = ref(false)
@@ -139,7 +139,7 @@ function cart() {
               </UFormField>
 
               <div class="flex gap-4 px-0 sm:px-6">
-                <UButton class="w-full flex justify-center items-center font-bold text-[16px] sm:text-[20px] text-black bg-[#999999] rounded-full" @click="cart">
+                <UButton class="w-full flex justify-center items-center font-bold text-[16px] sm:text-[20px] text-black bg-[#999999] rounded-full">
                   Add to Cart
                 </UButton>
                 <UButton

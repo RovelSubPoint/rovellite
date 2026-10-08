@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import type { Package } from '@@/shared/types/biller-types'
-import type { FormSubmitEvent, TabsItem } from '@nuxt/ui'
+import type { TabsItem } from '@nuxt/ui'
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 
 import { z } from 'zod'
@@ -9,7 +8,7 @@ import EarnSlide from '@/components/slides/EarnSlide.vue'
 import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
 
-const { getUser } = useAuth()
+// const { getUser } = useAuth()
 const { addToCart } = useAddToCart()
 const { displayedBalance } = await useWallet()
 const { format } = useCurrency()
@@ -17,7 +16,7 @@ const toast = useToast()
 const route = useRoute()
 
 interface SubscriptionPlan {
-  id: string
+  id: number
   name: string
   slug: string
   price: number
@@ -33,9 +32,9 @@ interface SubscriptionPlansResponse {
   timestamp: string
 }
 
-const slug = route.params.slug as string
-const billerId = route.query.billerId as string
-const category = route.query.category as string
+// const slug = route.params.slug as string
+// const billerId = route.query.billerId as string
+// const category = route.query.category as string
 
 definePageMeta({
   title: 'Buy Data',
@@ -43,12 +42,12 @@ definePageMeta({
   middleware: 'auth',
 })
 
-const formSchema = z.object({
+const _formSchema = z.object({
 //   plan: z.string().min(1, 'Please select a plan'),
   phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
 })
 
-type Schema = z.output<typeof formSchema>
+type Schema = z.output<typeof _formSchema>
 
 const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
   plan: SubscriptionPlan | null
@@ -101,15 +100,15 @@ const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPl
   query: {
     biller: route.params.slug,
     // biller: 'MTN',
-  }
+  },
 })
 
-const subplans = computed(()=> data.value?.data ?? [])
+const subplans = computed(() => data.value?.data ?? [])
 
 function cart() {
   addToCart({
     productName: selectedPlan.value?.name ?? '',
-    productId: selectedPlan.value?.id ?? '',
+    productId: selectedPlan.value?.id ?? 0,
     billerSlug: selectedPlan.value?.billerSlug ?? '',
     amount: selectedPlan.value?.price ?? 0,
     customerReference: state.phoneNumber ?? '',
@@ -130,16 +129,18 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
         amount: selectedItem.price,
       },
     })
-    
+
     cart() // push to cart store now that validation passed
     open.value = false
-  } catch (err) {
+  }
+  catch (err) {
     toast.add({
       title: 'Failed to validate cart',
       description: err instanceof Error ? err.message : 'Something went wrong',
       color: 'error',
     })
-  } finally {
+  }
+  finally {
     loading.value = false
   }
 }
@@ -204,11 +205,11 @@ function slideProps(item: Slide) {
       <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
           <UInput
+            v-model="state.phoneNumber"
             :avatar="{
               src: '/images/rs-placeholder.png',
               loading: 'lazy',
             }"
-            v-model="state.phoneNumber"
             size="xl" class="w-full"
             variant="outline"
             placeholder="Enter Phone Number"
@@ -248,11 +249,15 @@ function slideProps(item: Slide) {
                     </div>
                     <div class="flex justify-between gap-4 items-center">
                       <h4>Package</h4>
-                      <h4 class="text-[#676A6D] font-bold text-ellipsis truncate text-nowrap">{{ plan?.name }}</h4>
+                      <h4 class="text-[#676A6D] font-bold text-ellipsis truncate text-nowrap">
+                        {{ plan?.name }}
+                      </h4>
                     </div>
                     <div class="flex justify-between items-center">
                       <h4>Phone Number</h4>
-                      <h4 class="text-[#676A6D] font-bold">{{ state.phoneNumber }}</h4>
+                      <h4 class="text-[#676A6D] font-bold">
+                        {{ state.phoneNumber }}
+                      </h4>
                     </div>
                     <div class="flex justify-between items-center">
                       <h4>Save Beneficiary</h4>
@@ -281,26 +286,34 @@ function slideProps(item: Slide) {
                       </span>
                     </div>
                     <div class="flex sm:items-start gap-4">
-                      <UButton @click="plan && itemToCart(plan)" :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading"
-  :label="loading ? 'Adding...' : 'Add to Cart'" /> 
-                      <UButton class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" size="xl">Pay Now</UButton>
+                      <UButton
+                        :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :label="loading ? 'Adding...' : 'Add to Cart'"
+                        @click="plan && itemToCart(plan)"
+                      />
+                      <UButton class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" size="xl">
+                        Pay Now
+                      </UButton>
                     </div>
                   </div>
                 </DefineFormTemplate>
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-2">
-                  <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border-2 border-secondary-200 hover:bg-transparent hover:border-primary rounded-[8px] p-4 bg-transparent">
+                  <UButton v-for="plans in subplans" :key="plans.id" class="border-2 border-secondary-200 hover:bg-transparent hover:border-primary rounded-[8px] p-4 bg-transparent" @click="openPlan(plans)">
                     <div class="bg-secondary rounded-[8px] flex flex-col gap-2 justify-between p-2 text-black w-full">
-                      <p class="text-primary">{{ plans.name }}</p>
+                      <p class="text-primary">
+                        {{ plans.name }}
+                      </p>
                       <p>{{ format(plans.price) }}</p>
                     </div>
                   </UButton>
                 </div>
-                <UModal v-if="isDesktop" v-model:open="open" :close="{
+                <UModal
+                  v-if="isDesktop" v-model:open="open" :close="{
                     color: 'primary',
                     icon: 'i-lucide-circle-x',
                     variant: 'ghost',
                     class: 'rounded-full',
-                  }" :ui="{ header: 'min-h-min', close: 'absolute top-4 inset-s-4 w-fit' }">
+                  }" :ui="{ header: 'min-h-min', close: 'absolute top-4 inset-s-4 w-fit' }"
+                >
                   <template #body>
                     <ReuseFormTemplate :plan="selectedPlan" />
                   </template>
