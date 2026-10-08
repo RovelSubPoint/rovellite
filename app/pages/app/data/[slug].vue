@@ -288,10 +288,10 @@ function slideProps(item: Slide) {
                   </div>
                 </DefineFormTemplate>
                 <div class="grid grid-cols-2 sm:grid-cols-3 gap-4 mt-2">
-                  <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border-2 border-secondary-200 hover:border-primary rounded-sm p-4 bg-transparent">
-                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-2 text-black w-full">
-                      <p>{{ plans.name }}</p>
-                      <p>{{ plans.price }}</p>
+                  <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border-2 border-secondary-200 hover:bg-transparent hover:border-primary rounded-[8px] p-4 bg-transparent">
+                    <div class="bg-secondary rounded-[8px] flex flex-col gap-2 justify-between p-2 text-black w-full">
+                      <p class="text-primary">{{ plans.name }}</p>
+                      <p>{{ format(plans.price) }}</p>
                     </div>
                   </UButton>
                 </div>

@@ -1,5 +1,5 @@
 <template>
-  <div class="max-w-180 mx-auto">
+  <div class="max-w-200 mx-auto">
     <!-- blue banner/ header -->
     <div class="rounded-t-[20px] flex justify-start md:justify-center gap-4 md:gap-8 h-24 sm:h-40 items-center p-4 md:px-6 bg-[#DBF4FF] w-full">
       <div class="flex gap-4 md:gap-8 items-center">
