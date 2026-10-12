@@ -14,8 +14,12 @@ export interface PlanMetadata {
 }
 
 export interface BillerInfo {
+  name?: string | null
   slug: string | null
+  vendor_slug?: string | null
   category?: string | null
+  group_slug?: string | null
+  skip_validation?: boolean | null
 }
 
 export interface SubscriptionPlanRow {
@@ -23,6 +27,7 @@ export interface SubscriptionPlanRow {
   name: string
   slug: string
   price: number | string | null
+  product_type?: string | null
   service_provider: string
   is_active: boolean
   metadata: PlanMetadata | null
@@ -35,6 +40,7 @@ export interface SubscriptionPlanResponse {
   name: string
   slug: string
   price: number
+  productType: string
   isVariableAmount: boolean
   serviceProvider: string
   billerSlug: string | null
@@ -93,6 +99,7 @@ export function transformPlan(plan: SubscriptionPlanRow): SubscriptionPlanRespon
     name: plan.name,
     slug: plan.slug,
     price,
+    productType: plan.product_type || (billerInfo?.category ?? 'electricity'),
     isVariableAmount,
     serviceProvider: plan.service_provider,
     billerSlug,

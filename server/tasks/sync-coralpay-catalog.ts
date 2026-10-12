@@ -1,6 +1,12 @@
 import type { BillerInsert, SubscriptionPlanInsert } from '~~/types/supabase'
 import { z } from 'zod'
+import {
+  classifyProductType,
+  getCatalogItemByVendorSlug,
+  selectPrimaryAirtimePlan,
+} from '#server/utils/catalog-taxonomy'
 import { getBillersByGroupId, getPackagesByBillerSlug } from '#server/utils/coralpay-service'
+import { invalidateCacheByPrefix } from '#server/utils/redis-cache'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { generateDeterministicUuid } from '#server/utils/uuid-utils'
 
@@ -26,7 +32,8 @@ const GROUPS_TO_SYNC = [
  * and `subscription_plans` tables.
  *
  * - Idempotent (safe to run repeatedly)
- * - Uses deterministic UUID v5 so plan IDs never change across syncs
+ * - Preserves existing deterministic UUIDs
+ * - Classifies airtime vs data according to catalog taxonomy whitelist
  */
 export default defineTask({
   meta: {
@@ -58,92 +65,239 @@ export default defineTask({
         }
 
         for (const biller of billers) {
-          const billerSlug = biller.slug.toLowerCase()
+          const rawVendorSlug = biller.slug
+          const lowerVendorSlug = rawVendorSlug.toLowerCase()
 
-          // Stable deterministic UUID for the biller
-          const billerId = generateDeterministicUuid(`coralpay:biller:${billerSlug}`)
+          if (group.slug === 'AIRTIME_AND_DATA') {
+            const catalogItem = getCatalogItemByVendorSlug(rawVendorSlug)
 
-          const billerPayload: BillerInsert = {
-            id: billerId,
-            coralpay_biller_id: biller.id,
-            name: biller.name,
-            slug: billerSlug,
-            group_slug: group.slug,
-            category: group.category,
-            is_active: true,
-            updated_at: new Date().toISOString(),
-          }
+            // If not on sell list, deactivate existing row if present
+            if (!catalogItem) {
+              const { data: existingBiller } = await supabase
+                .from('billers')
+                .select('id')
+                .or(`coralpay_biller_id.eq.${biller.id},vendor_slug.eq.${rawVendorSlug},slug.eq.${lowerVendorSlug}`)
+                .maybeSingle()
 
-          const { error: billerError } = await supabase
-            .from('billers')
-            .upsert(billerPayload, { onConflict: 'slug' })
-
-          if (billerError) {
-            const errMsg = `Failed to upsert biller "${billerSlug}": ${billerError.message}`
-            console.error(`[sync-coralpay] ${errMsg}`)
-            errors.push(errMsg)
-            continue
-          }
-
-          totalBillers++
-
-          // Packages
-          try {
-            const packages = await getPackagesByBillerSlug(biller.slug)
-
-            if (!packages || packages.length === 0) {
-              console.warn(`[sync-coralpay] No packages found for biller "${billerSlug}"`)
+              if (existingBiller) {
+                console.warn(`[sync-coralpay] Deactivating non-sell-list biller "${rawVendorSlug}" (${existingBiller.id})`)
+                await supabase.from('billers').update({ is_active: false }).eq('id', existingBiller.id)
+                await supabase.from('subscription_plans').update({ is_active: false }).eq('biller_id', existingBiller.id)
+              }
               continue
             }
 
-            for (const pkg of packages) {
-              const packageSlug = pkg.slug.toLowerCase()
-              const amount = pkg.amount ?? 0
-              const isVariableAmount = amount === 0
+            // Resolve existing biller row to maintain identity stability
+            const { data: existingBiller } = await supabase
+              .from('billers')
+              .select('id')
+              .or(`coralpay_biller_id.eq.${biller.id},vendor_slug.eq.${rawVendorSlug},slug.eq.${lowerVendorSlug},slug.eq.${catalogItem.slug}`)
+              .maybeSingle()
 
-              // Safest deterministic namespace (includes both biller + package)
-              const planId = generateDeterministicUuid(
-                `coralpay:package:${billerSlug}:${packageSlug}`,
-              )
+            const billerId = existingBiller?.id || generateDeterministicUuid(`coralpay:biller:${lowerVendorSlug}`)
 
-              const planPayload: SubscriptionPlanInsert = {
-                id: planId,
-                name: pkg.name,
-                slug: packageSlug, // useful for lookups
-                price: amount,
-                service_provider: 'CORALPAY',
-                biller_id: billerId,
-                is_active: true,
-                metadata: {
-                  coralpay: {
-                    packageId: pkg.id,
-                    packageSlug,
-                    billerSlug,
-                    billerId: biller.id,
-                    isVariableAmount,
-                  },
-                },
-                updated_at: new Date().toISOString(),
-              }
+            const billerPayload: BillerInsert = {
+              id: billerId,
+              coralpay_biller_id: biller.id,
+              name: catalogItem.name,
+              slug: catalogItem.slug,
+              vendor_slug: rawVendorSlug,
+              group_slug: group.slug,
+              category: catalogItem.kind, // 'telco' | 'isp'
+              skip_validation: biller.skipValidation ?? false,
+              is_restricted: biller.isRestricted ?? false,
+              handle_with_product_code: biller.handleWithProductCode ?? false,
+              is_active: true,
+              updated_at: new Date().toISOString(),
+            }
 
-              const { error: planError } = await supabase
-                .from('subscription_plans')
-                .upsert(planPayload, { onConflict: 'id' })
+            const { error: billerError } = await supabase
+              .from('billers')
+              .upsert(billerPayload, { onConflict: 'id' })
 
-              if (planError) {
-                const errMsg = `Failed to upsert plan "${packageSlug}": ${planError.message}`
-                console.error(`[sync-coralpay] ${errMsg}`)
-                errors.push(errMsg)
+            if (billerError) {
+              const errMsg = `Failed to upsert biller "${rawVendorSlug}": ${billerError.message}`
+              console.error(`[sync-coralpay] ${errMsg}`)
+              errors.push(errMsg)
+              continue
+            }
+
+            totalBillers++
+
+            // Packages for AIRTIME_AND_DATA biller
+            try {
+              const packages = await getPackagesByBillerSlug(rawVendorSlug)
+
+              if (!packages || packages.length === 0) {
+                console.warn(`[sync-coralpay] No packages found for biller "${rawVendorSlug}"`)
                 continue
               }
 
-              totalPackages++
+              const activeAirtimePlans: { id: string, slug: string, name: string }[] = []
+
+              for (const pkg of packages) {
+                const packageSlug = pkg.slug.toLowerCase()
+                const amount = pkg.amount ?? 0
+                const isVariableAmount = amount === 0
+                const productType = classifyProductType(group.slug, group.category, rawVendorSlug, pkg)
+
+                // Plan ID is strictly derived from the vendor slug namespace
+                const planId = generateDeterministicUuid(
+                  `coralpay:package:${lowerVendorSlug}:${packageSlug}`,
+                )
+
+                const planPayload: SubscriptionPlanInsert = {
+                  id: planId,
+                  name: pkg.name,
+                  slug: packageSlug,
+                  price: amount,
+                  product_type: productType,
+                  service_provider: 'CORALPAY',
+                  biller_id: billerId,
+                  is_active: true,
+                  metadata: {
+                    coralpay: {
+                      packageId: pkg.id,
+                      packageSlug,
+                      billerSlug: rawVendorSlug,
+                      billerId: biller.id,
+                      isVariableAmount,
+                    },
+                  },
+                  updated_at: new Date().toISOString(),
+                }
+
+                const { error: planError } = await supabase
+                  .from('subscription_plans')
+                  .upsert(planPayload, { onConflict: 'id' })
+
+                if (planError) {
+                  const errMsg = `Failed to upsert plan "${packageSlug}": ${planError.message}`
+                  console.error(`[sync-coralpay] ${errMsg}`)
+                  errors.push(errMsg)
+                  continue
+                }
+
+                if (productType === 'airtime') {
+                  activeAirtimePlans.push({ id: planId, slug: packageSlug, name: pkg.name })
+                }
+
+                totalPackages++
+              }
+
+              // Apply "one active airtime plan" rule for telcos
+              if (catalogItem.kind === 'telco' && activeAirtimePlans.length > 1) {
+                const primary = selectPrimaryAirtimePlan(activeAirtimePlans)
+                if (primary) {
+                  const inactiveIds = activeAirtimePlans
+                    .filter(p => p.id !== primary.id)
+                    .map(p => p.id)
+
+                  if (inactiveIds.length > 0) {
+                    console.warn(`[sync-coralpay] Deactivating extra airtime plans for ${catalogItem.slug}: ${inactiveIds.join(', ')}`)
+                    await supabase
+                      .from('subscription_plans')
+                      .update({ is_active: false })
+                      .in('id', inactiveIds)
+                  }
+                }
+              }
+            }
+            catch (pkgFetchErr: any) {
+              const errMsg = `Error fetching packages for biller "${rawVendorSlug}": ${pkgFetchErr.message}`
+              console.error(`[sync-coralpay] ${errMsg}`)
+              errors.push(errMsg)
             }
           }
-          catch (pkgFetchErr: any) {
-            const errMsg = `Error fetching packages for biller "${billerSlug}": ${pkgFetchErr.message}`
-            console.error(`[sync-coralpay] ${errMsg}`)
-            errors.push(errMsg)
+          else {
+            // Electricity, Pay TV, Betting
+            const billerId = generateDeterministicUuid(`coralpay:biller:${lowerVendorSlug}`)
+
+            const billerPayload: BillerInsert = {
+              id: billerId,
+              coralpay_biller_id: biller.id,
+              name: biller.name,
+              slug: lowerVendorSlug,
+              vendor_slug: rawVendorSlug,
+              group_slug: group.slug,
+              category: group.category,
+              skip_validation: biller.skipValidation ?? false,
+              is_restricted: biller.isRestricted ?? false,
+              handle_with_product_code: biller.handleWithProductCode ?? false,
+              is_active: true,
+              updated_at: new Date().toISOString(),
+            }
+
+            const { error: billerError } = await supabase
+              .from('billers')
+              .upsert(billerPayload, { onConflict: 'slug' })
+
+            if (billerError) {
+              const errMsg = `Failed to upsert biller "${lowerVendorSlug}": ${billerError.message}`
+              console.error(`[sync-coralpay] ${errMsg}`)
+              errors.push(errMsg)
+              continue
+            }
+
+            totalBillers++
+
+            try {
+              const packages = await getPackagesByBillerSlug(rawVendorSlug)
+
+              if (!packages || packages.length === 0) {
+                console.warn(`[sync-coralpay] No packages found for biller "${lowerVendorSlug}"`)
+                continue
+              }
+
+              for (const pkg of packages) {
+                const packageSlug = pkg.slug.toLowerCase()
+                const amount = pkg.amount ?? 0
+                const isVariableAmount = amount === 0
+
+                const planId = generateDeterministicUuid(
+                  `coralpay:package:${lowerVendorSlug}:${packageSlug}`,
+                )
+
+                const planPayload: SubscriptionPlanInsert = {
+                  id: planId,
+                  name: pkg.name,
+                  slug: packageSlug,
+                  price: amount,
+                  product_type: group.category,
+                  service_provider: 'CORALPAY',
+                  biller_id: billerId,
+                  is_active: true,
+                  metadata: {
+                    coralpay: {
+                      packageId: pkg.id,
+                      packageSlug,
+                      billerSlug: rawVendorSlug,
+                      billerId: biller.id,
+                      isVariableAmount,
+                    },
+                  },
+                  updated_at: new Date().toISOString(),
+                }
+
+                const { error: planError } = await supabase
+                  .from('subscription_plans')
+                  .upsert(planPayload, { onConflict: 'id' })
+
+                if (planError) {
+                  const errMsg = `Failed to upsert plan "${packageSlug}": ${planError.message}`
+                  console.error(`[sync-coralpay] ${errMsg}`)
+                  errors.push(errMsg)
+                  continue
+                }
+
+                totalPackages++
+              }
+            }
+            catch (pkgFetchErr: any) {
+              const errMsg = `Error fetching packages for biller "${lowerVendorSlug}": ${pkgFetchErr.message}`
+              console.error(`[sync-coralpay] ${errMsg}`)
+              errors.push(errMsg)
+            }
           }
         }
       }
@@ -153,6 +307,10 @@ export default defineTask({
         errors.push(errMsg)
       }
     }
+
+    // Invalidate Redis cache for billers and subscription-plans
+    await invalidateCacheByPrefix('billers')
+    await invalidateCacheByPrefix('subscription-plans')
 
     const durationMs = Date.now() - startTime
     console.warn(
