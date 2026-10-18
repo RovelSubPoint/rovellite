@@ -1,5 +1,26 @@
 <script setup lang="ts">
-// import type { Biller } from '#shared/types/biller-types'
+
+interface Biller {
+  id: string
+  name: string
+  slug: string
+  group_slug: string
+  category: string
+  skip_validation: boolean
+  handle_with_product_code: boolean
+  is_restricted: boolean
+  is_active: boolean
+  coralpay_biller_id: number
+  created_at: string
+  updated_at: string
+}
+
+interface BillersResponse {
+  success: boolean
+  message: string
+  data: Biller[]
+  timestamp: string
+}
 
 useSeoMeta({
   title: 'Betting',
@@ -11,15 +32,19 @@ definePageMeta({
   middleware: 'auth',
   keepalive: true,
 })
-const { getUser } = useAuth()
 
-const { data: bettingData, error: fetcherror, refresh, status } = await useLazyFetch('/api/betting', {
+const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersResponse>('/api/billers', {
   key: 'betting-provider',
-  immediate: !!getUser(),
   watch: false,
-})
+  query: {
+    category: 'betting',
+  },
+  // immediate: !!getUser(),
+}
+)
 
-const providers = computed(() => bettingData.value ?? [])
+const bettingPartners = computed(() => data.value?.data ?? [])
+console.warn('betting partners', bettingPartners.value)
 </script>
 
 <template>
@@ -48,23 +73,30 @@ const providers = computed(() => bettingData.value ?? [])
         Try again
       </UButton>
     </div>
-    <section v-else-if="providers.length" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 md:gap-x-5 md:gap-y-8">
+    <section v-else-if="bettingPartners.length" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 md:gap-x-5 md:gap-y-8">
       <NuxtLink
-        v-for="betting in providers"
+        v-for="betting in bettingPartners"
         :key="betting.id"
-        :to="`betting/bettingId/${betting.id}`"
+        :to="{
+          path: `/app/betting/${betting.slug}`,
+          query: {
+              billerId: betting.coralpay_biller_id,
+              category: betting.category,
+              name: betting.name,
+            },
+        }"
         class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors"
       >
         <div class="flex items-center gap-2 flex-col">
-          <NuxtImg :src="betting.images" :alt="betting.name" class="object-contain w-12 h-12 md:w-24 md:h-24" />
+          <NuxtImg src="/images/rs-placeholder.png" alt="rs placeholder" class="object-contain w-12 h-12 md:w-24 md:h-24" />
           <h2 class="hidden sm:inline-block text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%]">
             {{ betting.name.toUpperCase() }}
           </h2>
         </div>
       </NuxtLink>
     </section>
-    <p v-else class="text-center text-gray-500 py-16">
-      No betting providers are available right now.
+   <p v-else class="text-center text-gray-500">
+      No betting partners are available right now.
     </p>
   </main>
 </template>

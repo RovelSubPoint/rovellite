@@ -21,15 +21,6 @@ const { data: betPlatform, error: fetcherror, refresh, status } = await useLazyF
   watch: false,
 })
 
-// if (import.meta.client) {
-//   const stop = watch(() => getUser(), (user) => {
-//     if (user && !betPlatform.value) {
-//       refresh()
-//       stop()
-//     }
-//   }, { immediate: true })
-// }
-
 const formSchema = z.object({
   agent: z.string().min(1, 'Please select a package'),
   id: z.string().min(1, 'Enter a valid Betting Id'),
@@ -100,13 +91,9 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
 
 function cart() {
   addToCart({
-    productName: selectedBet.value?.name ?? state.agent ?? '',
-    productId: selectedBet.value?.id ?? 0,
-    billerId: selectedBet.value?.billerId ?? 0,
+    planId: selectedBet.value?.name ?? state.agent ?? '',
     amount: Number(state.amount),
-    customerReference: state.id ?? '',
-    image: betPlatform.value?.image,
-    quantity: 1,
+    targetIdentifier: state.id ?? '',
   })
 }
 </script>
