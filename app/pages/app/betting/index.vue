@@ -19,14 +19,7 @@ const { data: bettingData, error: fetcherror, refresh, status } = await useLazyF
   watch: false,
 })
 
-// if (import.meta.client) {
-//   const stop = watch(() => getUser(), (user) => {
-//     if (user && !bettingData.value) {
-//       refresh()
-//       stop()
-//     }
-//   }, { immediate: true })
-// }
+const providers = computed(() => bettingData.value ?? [])
 </script>
 
 <template>
@@ -50,14 +43,12 @@ const { data: bettingData, error: fetcherror, refresh, status } = await useLazyF
     </div>
     <div v-else-if="fetcherror" class="flex items-center space-x-4">
       <p>Error fetching betting data.</p>
-      <p>{{ fetcherror }}</p>
-      <UButton variant="outline" @click="refresh()">
-        Retry
-      </UButton>
+      <p>{{ fetcherror.message }}</p>
+      <UButton variant="outline" @click="refresh()">Try again</UButton>
     </div>
-    <section v-else-if="bettingData" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 md:gap-x-5 md:gap-y-8">
+    <section v-else-if="providers.length" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 md:gap-x-5 md:gap-y-8">
       <NuxtLink
-        v-for="betting in bettingData"
+        v-for="betting in providers"
         :key="betting.id"
         :to="`betting/bettingId/${betting.id}`"
         class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors"
@@ -70,5 +61,8 @@ const { data: bettingData, error: fetcherror, refresh, status } = await useLazyF
         </div>
       </NuxtLink>
     </section>
+    <p v-else class="text-center text-gray-500 py-16">
+      No betting providers are available right now.
+    </p>
   </main>
 </template>

@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { TabsItem } from '@nuxt/ui'
+import { coralPayCustomerDataSchema } from '#shared/validations/coralpay.schema'
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 import { z } from 'zod'
 
-// const { addToCart } = useAddToCart()
+const { addToCart } = useAddToCart()
 const route = useRoute()
 const toast = useToast()
 const { format } = useCurrency()
@@ -11,7 +12,7 @@ const { displayedBalance } = await useWallet()
 // const { getUser } = useAuth()
 
 interface SubscriptionPlan {
-  id: string
+  id: number
   name: string
   slug: string
   price: number
@@ -45,7 +46,7 @@ useSeoMeta({
 const { data, status, error, refresh } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
   query: {
     biller: route.params.slug,
-    // biller: 'MTN',
+    // biller: 'DSTV',
   },
 })
 
@@ -71,13 +72,22 @@ const ExclusivePayTvItemsTab = ref<TabsItem[]>([
   },
 ])
 
+// form initial values
+const state = reactive<Partial<Schema>>({
+  decoderNumber: '',
+})
+
 // form validation schema w/ zod
-const _formSchema = z.object({
+const formSchema = z.object({
   decoderNumber: z.string()
     .regex(/^\d{11}$/, 'Enter a valid 11-digit meter number'),
 })
 
-type Schema = z.output<typeof _formSchema>
+// Reuse the same rule as the zod schema so the two never drift apart
+const METER_NUMBER_REGEX = /^\d{11}$/
+const customerData = ref<z.infer<typeof coralPayCustomerDataSchema> | null>(null)
+
+type Schema = z.output<typeof formSchema>
 
 const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
   plan: SubscriptionPlan | null
@@ -88,15 +98,72 @@ const isDesktop = useMediaQuery('(min-width: 768px)')
 const open = ref(false)
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 
+
 function openPlan(plan: SubscriptionPlan) {
   selectedPlan.value = plan
   open.value = true
 }
 
-// form initial values
-const state = reactive<Partial<Schema>>({
-  decoderNumber: '',
+const loadingCustomerInfo = ref(false)
+
+watch(() => state.decoderNumber, (newValue) => {
+  if (!newValue || !METER_NUMBER_REGEX.test(newValue)) {
+      customerData.value = null
+      return
+    }
+
+    lookup()
 })
+async function lookup() {
+  loadingCustomerInfo.value = true
+  try {
+    const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
+      method: 'POST',
+      // body: {
+      //   subscriptionPlanId: ,
+      //   customerId: state.decoderNumber,
+      //   amount: selectedPlan.price,
+      // },
+
+      body: {
+        "subscriptionPlanId": "094542d5-7d34-57af-ac3f-f27569275e0f",
+        "customerId": 2324541,
+        "amount": 12000
+      }
+    })
+
+  //   subscriptionPlanId: z.uuid({ error: 'Invalid subscription plan ID' }),
+  // customerId: z.union([z.string().min(1, { error: 'Customer ID is required' }), z.number()]),
+  // amount: z.number().positive({ error: 'Amount must be positive' }).optional(),
+
+    if (error.value) {
+      toast.add({
+        title: 'Failed to run customer enquiry',
+      })
+      console.warn(error.value)
+    }
+    else if (data.value) {
+
+    if (data.value.success) {
+      // narrowed to the success shape, so .data is typed
+      customerData.value = data.value.data
+      toast.add({ title: 'Successfully ran customer enquiry' })
+    } else {
+      toast.add({
+        title: 'Failed to run customer enquiry',
+        description: data.value.message,
+        color: 'error',
+      })
+    }
+  }
+  }
+  catch (error: any) {
+    throw createError(error)
+  }
+  finally {
+    loadingCustomerInfo.value = false
+  }
+}
 
 const loading = ref(false)
 async function itemToCart(selectedItem: SubscriptionPlan) {
@@ -111,9 +178,12 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
       },
     })
 
-    toast.add({
-      title: 'Cart validated successfully',
-    })
+    cart() // push to cart store now that validation passed
+    open.value = false
+
+    // toast.add({
+    //   title: 'Cart validated successfully',
+    // })
   }
   catch (err) {
     toast.add({
@@ -121,58 +191,21 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
       description: err instanceof Error ? err.message : 'Something went wrong',
       color: 'error',
     })
+  } finally {
+    loading.value = false
   }
 }
 
-// async function onSubmit(event: FormSubmitEvent<Schema>) {
-//   loadspinner.value = true
-//   try {
-//     const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
-//       method: 'POST',
-//       body: {
-//         customerId: event.data.decoderNumber,
-//         productName: event.data.plan,
-//         billerSlug: route.params.slug,
-//       },
-//     })
-
-//     if (error.value) {
-//       toast.add({
-//         title: 'Failed to run customer enquiry',
-//       })
-//       console.warn(error.value)
-//     }
-//     else if (data.value) {
-//       console.warn(data.value)
-//       toast.add({
-//         title: 'Successfully ran customer enquiry',
-//       })
-//     }
-//   }
-//   catch (error: any) {
-//     throw createError(error)
-//   }
-//   finally {
-//     state.decoderNumber = ''
-//     state.plan = ''
-//     state.price = ''
-//     loadspinner.value = false
-//   }
-// }
-
-// function cart() {
-//   const selectedPlanDetails = selectPlan.value.find(plan => plan.name === state.plan)
-
-//   addToCart({
-//     productName: selectedPlanDetails?.name ?? '',
-//     productId: selectedPlanDetails?.id ?? 0,
-//     amount: selectedPlanDetails?.amount ?? 0,
-//     billerId: selectedPlanDetails?.billerId ?? 0,
-//     customerReference: state.decoderNumber ?? '',
-//     image: decodeInfo.value?.image,
-//     quantity: 1,
-//   })
-// }
+function cart() {
+    addToCart({
+      productName: selectedPlan.value?.name ?? '',
+      productId: selectedPlan.value?.id ?? 0,
+      billerSlug: selectedPlan.value?.billerSlug ?? '',
+      amount: selectedPlan.value?.price ?? 0,
+      customerReference: state.decoderNumber ?? '',
+    quantity: 1,
+  })
+}
 </script>
 
 <template>
@@ -209,14 +242,30 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
       <!-- form body -->
       <div class="border-2 border-[#E3EDF0] p-4 sm:px-6">
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
-          <UFormField label="SmartCard Number" class="w-full">
-            <UInput
+          <UForm :schema="formSchema" :state="state" class="w-full max-w-3xl">
+            <UFormField label="SmartCard Number" name="decoderNumber" required class="w-full">
+              <UInput
+              :loading="loadingCustomerInfo"
               v-model="state.decoderNumber"
               size="xl" class="w-full"
               variant="outline"
               placeholder="5444xxxxxxx"
-            />
-          </UFormField>
+              validateOn="blur"
+              :maxlength="11"
+              />
+            </UFormField>
+            <!-- <UButton type="submit" class="mt-2" @click="lookup">Validate</UButton> -->
+            <p v-if="customerData?.customer" class="mt-2 text-success font-normal text-sm flex gap-2 items-center">
+              <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+                <path d="M0 0h24v24H0z" fill="none" />
+                <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+                  <path d="m16 11l2 2l4-4m-6 12v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                </g>
+              </svg>
+              <span>{{ customerData?.customer.customerName }}</span>
+            </p>
+          </UForm>
         </div>
         <div class="mb-2 sm:max-w-lg mx-auto flex justify-between items-center w-full">
           <p>Save Beneficiary</p>

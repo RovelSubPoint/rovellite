@@ -6,10 +6,6 @@ definePageMeta({
   keepalive: true,
 })
 
-const { getUser } = useAuth()
-
-// const isLoading = ref(false)
-
 interface Biller {
   id: string
   name: string
@@ -34,7 +30,6 @@ interface BillersResponse {
 
 const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersResponse>('/api/billers', {
   key: 'data-plans',
-  immediate: !!getUser(),
   watch: false,
   query: {
     category: 'airtime_and_data',
@@ -42,15 +37,6 @@ const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersR
 })
 
 const Billers = computed(() => data.value?.data ?? [])
-
-// if (import.meta.client) {
-//   const stop = watch(() => getUser(), (user) => {
-//     if (user && !dataValue.value) {
-//       refresh()
-//       stop()
-//     }
-//   }, { immediate: true })
-// }
 </script>
 
 <template>
@@ -72,13 +58,13 @@ const Billers = computed(() => data.value?.data ?? [])
         </div>
       </UPageGrid>
     </div>
-    <div v-if="fetcherror" class="flex items-center space-x-4">
-      <p>{{ fetcherror }}</p>
+    <div v-else-if="fetcherror" class="flex items-center space-x-4">
+      <p>{{ fetcherror.message }}</p>
       <UButton variant="outline" @click="refresh()">
         Retry
       </UButton>
     </div>
-    <UPageGrid v-else-if="Billers" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 gap-y-4 md:gap-x-5 md:gap-y-7">
+    <UPageGrid v-else-if="Billers.length" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 gap-y-4 md:gap-x-5 md:gap-y-7">
       <NuxtLink
         v-for="provider in Billers"
         :key="provider.id"
@@ -104,5 +90,8 @@ const Billers = computed(() => data.value?.data ?? [])
         </div>
       </NuxtLink>
     </UPageGrid>
+    <p v-else class="text-center text-gray-500">
+      No data providers are available right now.
+    </p>
   </main>
 </template>

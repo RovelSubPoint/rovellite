@@ -38,6 +38,7 @@ const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersR
 })
 
 const PayTvBillers = computed(() => data.value?.data ?? [])
+console.warn('PayTvBillers', PayTvBillers.value)
 </script>
 
 <template>

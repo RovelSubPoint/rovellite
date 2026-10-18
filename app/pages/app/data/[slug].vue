@@ -8,7 +8,7 @@ import EarnSlide from '@/components/slides/EarnSlide.vue'
 import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
 
-// const { getUser } = useAuth()
+const { getUser } = useAuth()
 const { addToCart } = useAddToCart()
 const { displayedBalance } = await useWallet()
 const { format } = useCurrency()

@@ -1,8 +1,5 @@
 import { useStorage } from '@vueuse/core'
 
-// const toast = useToast()
-// Extend your component's props to include a quantity tracker
-
 // This now perfectly matches your CartItem Props
 export interface CartItemType {
   productName: string
@@ -15,12 +12,44 @@ export interface CartItemType {
   quantity: number
 }
 
+export interface CartResponse {
+  success: boolean
+  message: string
+  data: Cart
+  timestamp: string
+}
+
+export interface CartItemRow {
+  id: string
+  product_id: number
+  product_name: string
+  image: string | null
+  amount: number
+  biller_slug: string | null
+  biller_id: number | null
+  customer_reference: string
+  quantity: number
+}
+
+export interface Cart {
+  id: string
+  user_id: string
+  items: CartItemRow[]
+}
+
 export const useCartStore = defineStore('cart', () => {
   // State
-  // Persisted to localStorage via VueUse's useStorage — survives page
-  // refreshes and tab closes. Serialization (JSON.stringify/parse) is
-  // handled automatically since the default value is an array.
-  const items = useStorage<CartItemType[]>('cart-items', [])
+  const items = ref<CartItemType[]>([])
+
+  const { data, error, status, refresh } = useLazyFetch<CartResponse>('/api/cart', {
+    key: 'cart',
+    server: false, // private, per-user data: no SEO value, and avoids SSR auth failures
+    watch: false,
+  })
+
+  function setItems(next: CartItemType[]) {
+  items.value = next
+}
 
   // Getters
   // The count is simply the length of the array
