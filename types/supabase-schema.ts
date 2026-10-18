@@ -53,6 +53,7 @@ export interface Database {
           skip_validation: boolean | null
           slug: string
           updated_at: string | null
+          vendor_slug: string | null
         }
         Insert: {
           category: string
@@ -67,6 +68,7 @@ export interface Database {
           skip_validation?: boolean | null
           slug: string
           updated_at?: string | null
+          vendor_slug?: string | null
         }
         Update: {
           category?: string
@@ -81,6 +83,7 @@ export interface Database {
           skip_validation?: boolean | null
           slug?: string
           updated_at?: string | null
+          vendor_slug?: string | null
         }
         Relationships: []
       }
@@ -365,6 +368,7 @@ export interface Database {
           metadata: Json | null
           name: string
           price: number
+          product_type: string | null
           service_provider: Database['public']['Enums']['service_provider']
           slug: string | null
           updated_at: string
@@ -377,6 +381,7 @@ export interface Database {
           metadata?: Json | null
           name: string
           price: number
+          product_type?: string | null
           service_provider: Database['public']['Enums']['service_provider']
           slug?: string | null
           updated_at?: string
@@ -389,6 +394,7 @@ export interface Database {
           metadata?: Json | null
           name?: string
           price?: number
+          product_type?: string | null
           service_provider?: Database['public']['Enums']['service_provider']
           slug?: string | null
           updated_at?: string

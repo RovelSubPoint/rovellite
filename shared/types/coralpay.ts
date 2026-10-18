@@ -159,6 +159,7 @@ export interface BillerRow {
   coralpay_biller_id: number | null
   name: string
   slug: string
+  vendor_slug?: string | null
   group_slug: string
   category: string
   skip_validation: boolean

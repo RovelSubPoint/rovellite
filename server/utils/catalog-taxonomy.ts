@@ -1,0 +1,115 @@
+export interface CatalogItem {
+  vendorSlug: string
+  slug: string
+  name: string
+  kind: 'telco' | 'isp'
+}
+
+export type ProductType = 'airtime' | 'data' | 'electricity' | 'paytv' | 'betting_and_lottery'
+
+export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
+  'airtime',
+  'data',
+  'electricity',
+  'paytv',
+  'betting_and_lottery',
+] as const
+
+// Extracted to module level — visible, testable, easy to extend
+const AIRTIME_KEYWORDS = ['airtime', 'prepaid', 'topup', 'recharge'] as const
+
+// Non-airtime group slugs that pass through directly
+const PASSTHROUGH_CATEGORIES = new Set<ProductType>(['electricity', 'paytv', 'betting_and_lottery'])
+
+export const CATALOG: readonly CatalogItem[] = [
+  { vendorSlug: 'MTN_NIGERIA', slug: 'MTN', name: 'MTN', kind: 'telco' },
+  { vendorSlug: 'AIRTEL_NIGERIA', slug: 'AIRTEL', name: 'Airtel', kind: 'telco' },
+  { vendorSlug: 'GLO_NIGERIA', slug: 'GLO', name: 'Glo', kind: 'telco' },
+  { vendorSlug: '9MOBILE_NIGERIA', slug: '9MOBILE', name: '9mobile', kind: 'telco' },
+  { vendorSlug: 'SMILE', slug: 'SMILE', name: 'Smile', kind: 'isp' },
+  { vendorSlug: 'SPECTRANET', slug: 'SPECTRANET', name: 'Spectranet', kind: 'isp' },
+  { vendorSlug: 'SWIFT_NETWORKS', slug: 'SWIFT', name: 'Swift', kind: 'isp' },
+  { vendorSlug: 'IPNX', slug: 'IPNX', name: 'IPNX', kind: 'isp' },
+  { vendorSlug: 'VDT', slug: 'VDT', name: 'VDT', kind: 'isp' },
+] as const
+
+/**
+ * Validates that a string is a known ProductType at runtime.
+ * Replaces the unsafe `as ProductType` cast.
+ */
+export function isValidProductType(value: string): value is ProductType {
+  return VALID_PRODUCT_TYPES.includes(value as ProductType)
+}
+
+/** Finds a catalog item by vendor slug (case-insensitive). */
+export function getCatalogItemByVendorSlug(vendorSlug: string): CatalogItem | undefined {
+  const normalized = vendorSlug.toUpperCase()
+  return CATALOG.find(item => item.vendorSlug.toUpperCase() === normalized)
+}
+
+/** Finds a catalog item by public slug (case-insensitive). */
+export function getCatalogItemByPublicSlug(slug: string): CatalogItem | undefined {
+  const normalized = slug.toUpperCase()
+  return CATALOG.find(item => item.slug.toUpperCase() === normalized)
+}
+
+/** Returns true if the package text contains any airtime keyword. */
+function hasAirtimeKeyword(slug: string | null | undefined, name: string | null | undefined): boolean {
+  const text = `${slug ?? ''} ${name ?? ''}`.toLowerCase()
+  return AIRTIME_KEYWORDS.some(keyword => text.includes(keyword))
+}
+
+/** Classifies a telco package as airtime or data based on amount + keywords. */
+function classifyTelcoPackage(
+  pkg: { amount?: number | null, slug?: string | null, name?: string | null },
+): 'airtime' | 'data' {
+  const amount = pkg.amount ?? 0
+  if (amount === 0)
+    return 'airtime'
+  return hasAirtimeKeyword(pkg.slug, pkg.name) ? 'airtime' : 'data'
+}
+
+/**
+ * Classifies a package's product_type given its group context, vendor slug, and package details.
+ * Throws for unrecognised non-AIRTIME_AND_DATA categories to prevent silent bad data.
+ */
+export function classifyProductType(
+  groupSlug: string,
+  groupCategory: string,
+  vendorSlug: string,
+  pkg: { amount?: number | null, slug?: string | null, name?: string | null },
+): ProductType {
+  if (groupSlug !== 'AIRTIME_AND_DATA') {
+    if (isValidProductType(groupCategory) && PASSTHROUGH_CATEGORIES.has(groupCategory as ProductType)) {
+      return groupCategory as ProductType
+    }
+    // Fail loudly in dev; in prod you might log + return a safe default instead
+    throw new Error(`Unrecognised non-airtime groupCategory: "${groupCategory}"`)
+  }
+
+  const catalogItem = getCatalogItemByVendorSlug(vendorSlug)
+  return catalogItem?.kind === 'isp' ? 'data' : classifyTelcoPackage(pkg)
+}
+
+/**
+ * Selects the primary airtime plan from a list.
+ * Priority: contains 'airtime' → contains 'prepaid' → first item.
+ */
+export function selectPrimaryAirtimePlan<T extends { slug?: string | null, name?: string | null }>(
+  airtimePlans: T[],
+): T | null {
+  if (airtimePlans.length === 0)
+    return null
+  if (airtimePlans.length === 1)
+    return airtimePlans[0] ?? null
+
+  const matches = (p: T, keyword: string) =>
+    `${p.slug ?? ''} ${p.name ?? ''}`.toLowerCase().includes(keyword)
+
+  return (
+    airtimePlans.find(p => matches(p, 'airtime'))
+    ?? airtimePlans.find(p => matches(p, 'prepaid'))
+    ?? airtimePlans[0]
+    ?? null
+  )
+}

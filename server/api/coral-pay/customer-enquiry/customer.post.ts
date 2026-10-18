@@ -4,7 +4,7 @@ import { apiResponse } from '#server/utils/api-response'
 import { verifyAuthToken } from '#server/utils/auth-verifier'
 import { customerLookup } from '#server/utils/coralpay-service'
 import { handleUtilityError } from '#server/utils/error-handler'
-import { extractBillerInfo, isVariableAmountPlan, resolveBillerSlug, safePrice } from '#server/utils/plan-helpers'
+import { extractBillerInfo, isVariableAmountPlan, safePrice } from '#server/utils/plan-helpers'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { customerEnquiryPayloadSchema } from '#shared/validations/coralpay.schema'
 
@@ -26,7 +26,7 @@ export default defineEventHandler(async (event) => {
     const adminSupabase = createAdminSupabaseClient()
     const { data: plan, error: planError } = await adminSupabase
       .from('subscription_plans')
-      .select('id, name, slug, price, is_active, metadata, biller_id, billers(slug)')
+      .select('id, name, slug, price, is_active, metadata, biller_id, billers(name, slug, vendor_slug, skip_validation)')
       .eq('id', payload.subscriptionPlanId)
       .single()
 
@@ -46,9 +46,9 @@ export default defineEventHandler(async (event) => {
 
     const metadata = (plan.metadata ?? {}) as PlanMetadata
     const billerInfo = extractBillerInfo(plan.billers as any)
-    const billerSlug = resolveBillerSlug(billerInfo, metadata)
+    const vendorSlug = billerInfo?.vendor_slug || metadata.coralpay?.billerSlug || billerInfo?.slug
 
-    if (!billerSlug) {
+    if (!vendorSlug) {
       throw createError({
         statusCode: 400,
         message: 'Unable to resolve biller slug for subscription plan',
@@ -65,12 +65,38 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    // Short-circuit: if biller has skip_validation = true, bypass CoralPay API call
+    if (billerInfo?.skip_validation === true) {
+      const customerIdStr = String(payload.customerId)
+      return apiResponse.success(
+        {
+          billerName: billerInfo.name || plan.name,
+          customer: {
+            firstName: '',
+            lastName: '',
+            customerName: customerIdStr,
+            accountNumber: customerIdStr,
+            customerType: 'PREPAID',
+            arrearsBalance: 0,
+            address: '',
+            phoneNumber: customerIdStr,
+            emailAddress: '',
+          },
+          paid: false,
+          statusCode: '00',
+          minPayableAmount: isVariable ? (payload.amount ?? 0) : rawPrice,
+          enquiryRequired: false,
+        },
+        'Customer lookup bypassed (skipValidation=true)',
+      )
+    }
+
     const productName = metadata.coralpay?.packageSlug || plan.slug || plan.name
 
-    // Delegate to customerLookup service
+    // Delegate to customerLookup service using server vendor_slug
     const lookupResult = await customerLookup({
       customerId: payload.customerId,
-      billerSlug,
+      billerSlug: vendorSlug,
       productName,
     })
 
