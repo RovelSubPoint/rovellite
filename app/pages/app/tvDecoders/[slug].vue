@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { TabsItem } from '@nuxt/ui'
-import { coralPayCustomerDataSchema } from '#shared/validations/coralpay.schema'
+import type { coralPayCustomerDataSchema } from '#shared/validations/coralpay.schema'
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 import { z } from 'zod'
 
@@ -12,7 +12,7 @@ const { displayedBalance } = await useWallet()
 // const { getUser } = useAuth()
 
 interface SubscriptionPlan {
-  id: number
+  id: string
   name: string
   slug: string
   price: number
@@ -72,22 +72,20 @@ const ExclusivePayTvItemsTab = ref<TabsItem[]>([
   },
 ])
 
-// form initial values
-const state = reactive<Partial<Schema>>({
-  decoderNumber: '',
-})
-
-// form validation schema w/ zod
 const formSchema = z.object({
-  decoderNumber: z.string()
-    .regex(/^\d{11}$/, 'Enter a valid 11-digit meter number'),
+  decoderNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{11}$/, 'Enter a valid 11-digit decoder number'),
 })
-
-// Reuse the same rule as the zod schema so the two never drift apart
-const METER_NUMBER_REGEX = /^\d{11}$/
-const customerData = ref<z.infer<typeof coralPayCustomerDataSchema> | null>(null)
 
 type Schema = z.output<typeof formSchema>
+
+const state = reactive<Partial<Schema>>({
+  decoderNumber: '', // back to an empty string
+})
+
+const customerData = ref<z.infer<typeof coralPayCustomerDataSchema> | null>(null)
 
 const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
   plan: SubscriptionPlan | null
@@ -98,7 +96,6 @@ const isDesktop = useMediaQuery('(min-width: 768px)')
 const open = ref(false)
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 
-
 function openPlan(plan: SubscriptionPlan) {
   selectedPlan.value = plan
   open.value = true
@@ -106,14 +103,18 @@ function openPlan(plan: SubscriptionPlan) {
 
 const loadingCustomerInfo = ref(false)
 
-watch(() => state.decoderNumber, (newValue) => {
-  if (!newValue || !METER_NUMBER_REGEX.test(newValue)) {
-      customerData.value = null
-      return
-    }
+const decoderNumberSchema = formSchema.shape.decoderNumber
 
-    lookup()
+watch(() => state.decoderNumber, (value) => {
+  // Always clear first, so the previous customer's details never sit under a new number
+  customerData.value = null
+
+  if (!decoderNumberSchema.safeParse(value).success)
+    return
+
+  lookup()
 })
+
 async function lookup() {
   loadingCustomerInfo.value = true
   try {
@@ -124,17 +125,12 @@ async function lookup() {
       //   customerId: state.decoderNumber,
       //   amount: selectedPlan.price,
       // },
-
       body: {
-        "subscriptionPlanId": "094542d5-7d34-57af-ac3f-f27569275e0f",
-        "customerId": 2324541,
-        "amount": 12000
-      }
+        subscriptionPlanId: '094542d5-7d34-57af-ac3f-f27569275e0f',
+        customerId: 2324541,
+        amount: 12000,
+      },
     })
-
-  //   subscriptionPlanId: z.uuid({ error: 'Invalid subscription plan ID' }),
-  // customerId: z.union([z.string().min(1, { error: 'Customer ID is required' }), z.number()]),
-  // amount: z.number().positive({ error: 'Amount must be positive' }).optional(),
 
     if (error.value) {
       toast.add({
@@ -143,19 +139,19 @@ async function lookup() {
       console.warn(error.value)
     }
     else if (data.value) {
-
-    if (data.value.success) {
+      if (data.value.success) {
       // narrowed to the success shape, so .data is typed
-      customerData.value = data.value.data
-      toast.add({ title: 'Successfully ran customer enquiry' })
-    } else {
-      toast.add({
-        title: 'Failed to run customer enquiry',
-        description: data.value.message,
-        color: 'error',
-      })
+        customerData.value = data.value.data
+        toast.add({ title: 'Successfully ran customer enquiry' })
+      }
+      else {
+        toast.add({
+          title: 'Failed to run customer enquiry',
+          description: data.value.message,
+          color: 'error',
+        })
+      }
     }
-  }
   }
   catch (error: any) {
     throw createError(error)
@@ -191,19 +187,17 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
       description: err instanceof Error ? err.message : 'Something went wrong',
       color: 'error',
     })
-  } finally {
+  }
+  finally {
     loading.value = false
   }
 }
 
 function cart() {
-    addToCart({
-      productName: selectedPlan.value?.name ?? '',
-      productId: selectedPlan.value?.id ?? 0,
-      billerSlug: selectedPlan.value?.billerSlug ?? '',
-      amount: selectedPlan.value?.price ?? 0,
-      customerReference: state.decoderNumber ?? '',
-    quantity: 1,
+  addToCart({
+    planId: selectedPlan.value?.id ?? '',
+    amount: selectedPlan.value?.price ?? 0,
+    targetIdentifier: state.decoderNumber ?? '',
   })
 }
 </script>
@@ -245,13 +239,15 @@ function cart() {
           <UForm :schema="formSchema" :state="state" class="w-full max-w-3xl">
             <UFormField label="SmartCard Number" name="decoderNumber" required class="w-full">
               <UInput
-              :loading="loadingCustomerInfo"
-              v-model="state.decoderNumber"
-              size="xl" class="w-full"
-              variant="outline"
-              placeholder="5444xxxxxxx"
-              validateOn="blur"
-              :maxlength="11"
+                v-model="state.decoderNumber"
+                type="text"
+                inputmode="numeric"
+                :loading="loadingCustomerInfo"
+                size="xl" class="w-full"
+                variant="outline"
+                placeholder="5444xxxxxxx"
+                validate-on="blur"
+                :maxlength="11"
               />
             </UFormField>
             <!-- <UButton type="submit" class="mt-2" @click="lookup">Validate</UButton> -->

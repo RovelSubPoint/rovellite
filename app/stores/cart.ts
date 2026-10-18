@@ -1,15 +1,32 @@
-import { useStorage } from '@vueuse/core'
-
+import type { AddCartItemInput } from '#shared/validations/cart'
 // This now perfectly matches your CartItem Props
 export interface CartItemType {
-  productName: string
-  productId: number
-  image?: string
+  id: string // cart row id: use this for keys, update and remove
+  cartId: string
+  planId: string
+  planName: string
+  planPrice: number
   amount: number
-  billerSlug?: string
-  billerId?: number
-  customerReference: string
-  quantity: number
+  isVariableAmount: boolean
+  billerSlug: string
+  serviceProvider: string
+  targetIdentifier: string // string, not number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CartSummary {
+  itemCount: number
+  estimatedTotal: number
+}
+
+export interface Cart {
+  id: string
+  userId: string
+  items: CartItemType[]
+  summary: CartSummary
+  createdAt: string
+  updatedAt: string
 }
 
 export interface CartResponse {
@@ -19,79 +36,109 @@ export interface CartResponse {
   timestamp: string
 }
 
-export interface CartItemRow {
-  id: string
-  product_id: number
-  product_name: string
-  image: string | null
-  amount: number
-  biller_slug: string | null
-  biller_id: number | null
-  customer_reference: string
-  quantity: number
-}
-
-export interface Cart {
-  id: string
-  user_id: string
-  items: CartItemRow[]
-}
-
 export const useCartStore = defineStore('cart', () => {
   // State
   const items = ref<CartItemType[]>([])
+  const isAddingItem = ref(false)
+  const toast = useToast()
 
-  const { data, error, status, refresh } = useLazyFetch<CartResponse>('/api/cart', {
+  // The only place that knows the DB's snake_case shape
+  // function toCartItem(row: any) {
+  //   return {
+  //     planId: row.product_id,
+  //     planName: row.product_name,
+  //     amount: Number(row.amount),
+  //     billerSlug: row.biller_slug ?? undefined,
+  //     targetIdentifier: row.customer_reference,
+  //   }
+  // }
+
+  const { data, refresh } = useLazyFetch<CartResponse>('/api/cart', {
     key: 'cart',
     server: false, // private, per-user data: no SEO value, and avoids SSR auth failures
-    watch: false,
+    watch: false, // re-fetch whenever the cart items change
   })
 
-  function setItems(next: CartItemType[]) {
-  items.value = next
-}
+  // Mirror the server response into `items`
+  watch(data, (res) => {
+    if (!res)
+      return
+    items.value = (res.data?.items ?? [])
+  }, { immediate: true })
 
-  // Getters
   // The count is simply the length of the array
   const cartItemCount = computed(() => items.value.length)
 
-  // The total is the sum of (unit amount × quantity) across all items
+  // The total is the sum of all item amounts
   const cartTotalAmount = computed(() => {
-    return items.value.reduce((total, item) => total + (item.amount || 0) * item.quantity, 0)
+    return items.value.reduce((total, item) => total + item.amount, 0)
   })
 
-  // add this
-  function getLineTotal(item: CartItemType) {
-    return item.amount * item.quantity
-  }
-
   // Actions
-  function addToCart(newItem: CartItemType) {
+  async function addToCart(newItem: AddCartItemInput): Promise<boolean> {
+    isAddingItem.value = true
     // Check if the item is already in the cart
-    const existingItem = items.value.find(item => item.productId === newItem.productId)
-    const incomingQuantity = newItem.quantity && newItem.quantity > 0 ? newItem.quantity : 1
 
-    if (existingItem) {
-      // Item already in cart — bump its quantity instead of rejecting the add
-      existingItem.quantity += incomingQuantity
+    try {
+      await $fetch('/api/cart/items', {
+        method: 'POST',
+        body: {
+          planId: newItem.planId,
+          targetIdentifier: newItem.targetIdentifier,
+          amount: newItem.amount,
+        },
+      })
+      await refresh() // the watcher on `data` re-maps items
+      toast.add({ title: 'Added to cart', color: 'success' })
+      return true
     }
-    else {
-      items.value.push({ ...newItem, quantity: incomingQuantity })
+    catch (e) {
+      console.error('[cart] add failed:', e)
+      toast.add({ title: 'Couldn\'t add to cart', color: 'error' })
+      return false
+    }
+    finally {
+      isAddingItem.value = false
     }
   }
 
   // Used by the quantity stepper in the cart page. Clamped to a minimum of
   // 1 — dropping an item to zero is the trash/remove button's job, not this.
-  function updateQuantity(productId: number, quantity: number) {
-    const item = items.value.find(item => item.productId === productId)
-    if (!item)
-      return
+  // function updateQuantity(planId: string, quantity: number) {
+  //   const item = items.value.find(item => item.planId === planId)
+  //   if (!item)
+  //     return
 
-    item.quantity = Math.max(1, Math.floor(quantity))
-  }
+  //   item.quantity = Math.max(1, Math.floor(quantity))
+  // }
 
-  function removeFromCart(productId: number) {
-    items.value = items.value.filter(item => item.productId !== productId)
+  async function removeFromCart(itemId: string): Promise<boolean> {
+    const index = items.value.findIndex(item => item.id === itemId)
+    const removed = items.value[index]
+    if (!removed)
+      return false
+
+    // Optimistic: the row disappears immediately
+    items.value.splice(index, 1)
+
+    try {
+      await $fetch(`/api/cart/items/${itemId}`, { method: 'DELETE' })
+      return true
+    }
+    catch (e: any) {
+    // Already gone on the server (another tab, for example): nothing to undo
+      if (e?.statusCode === 404)
+        return true
+
+      console.error('[cart] remove failed:', e)
+      // Put only this item back, in its original position
+      items.value.splice(Math.min(index, items.value.length), 0, removed)
+      toast.add({
+        title: 'Couldn\'t remove item',
+        color: 'error',
+      })
+      return false
+    }
   }
 
   function clearCart() {
@@ -103,9 +150,9 @@ export const useCartStore = defineStore('cart', () => {
     cartItemCount,
     cartTotalAmount,
     addToCart,
-    updateQuantity,
+    // updateQuantity,
     removeFromCart,
     clearCart,
-    getLineTotal,
+    // getLineTotal,
   }
 })

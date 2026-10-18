@@ -44,7 +44,9 @@ const providers = computed(() => bettingData.value ?? [])
     <div v-else-if="fetcherror" class="flex items-center space-x-4">
       <p>Error fetching betting data.</p>
       <p>{{ fetcherror.message }}</p>
-      <UButton variant="outline" @click="refresh()">Try again</UButton>
+      <UButton variant="outline" @click="refresh()">
+        Try again
+      </UButton>
     </div>
     <section v-else-if="providers.length" class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-4 md:gap-x-5 md:gap-y-8">
       <NuxtLink

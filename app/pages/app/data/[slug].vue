@@ -8,7 +8,7 @@ import EarnSlide from '@/components/slides/EarnSlide.vue'
 import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
 
-const { getUser } = useAuth()
+// const { getUser } = useAuth()
 const { addToCart } = useAddToCart()
 const { displayedBalance } = await useWallet()
 const { format } = useCurrency()
@@ -16,7 +16,7 @@ const toast = useToast()
 const route = useRoute()
 
 interface SubscriptionPlan {
-  id: number
+  id: string
   name: string
   slug: string
   price: number
@@ -107,12 +107,9 @@ const subplans = computed(() => data.value?.data ?? [])
 
 function cart() {
   addToCart({
-    productName: selectedPlan.value?.name ?? '',
-    productId: selectedPlan.value?.id ?? 0,
-    billerSlug: selectedPlan.value?.billerSlug ?? '',
+    planId: selectedPlan.value?.id ?? '',
     amount: selectedPlan.value?.price ?? 0,
-    customerReference: state.phoneNumber ?? '',
-    quantity: 1,
+    targetIdentifier: state.phoneNumber ?? '',
   })
 }
 

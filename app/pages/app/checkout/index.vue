@@ -35,20 +35,20 @@ const { format } = useCurrency()
         </div>
 
         <div class="rounded-sm mb-4 overflow-x-scroll p-1 flex gap-3.5 max-w-2xl">
-          <div v-for="item in cartStore.items" :key="item.productId" class="rounded-sm bg-[#F9F9FB] shadow-xs p-3.5 flex gap-2.5 max-w-60">
+          <div v-for="item in cartStore.items" :key="item.planId" class="rounded-sm bg-[#F9F9FB] shadow-xs p-3.5 flex gap-2.5 max-w-60">
             <span class="border border-[#DBF4FF] bg-white rounded-md p-2 w-16 h-auto md:w-18 md:h-18 flex items-center justify-center">
               <NuxtImg
-                :src="item.image"
-                :alt="item.productName"
+                src="/images/rs-placeholder.png"
+                :alt="item.planName"
                 class="rounded-full w-full h-full object-cover"
               />
             </span>
             <div class="flex flex-col flex-1 gap-0.5 md:gap-1.5 w-full text-ellipsis overflow-hidden">
               <h3 class="text-[#333333] text-[14px] truncate font-bold md:leading-[150%] tracking-[2%]">
-                <span>{{ item.productName }}</span>
+                <span>{{ item.planName }}</span>
               </h3>
               <p class="text-[#565252] text-[14px] truncate tracking-[5%] font-normal leading-[150%]">
-                <span>Id: {{ item.customerReference }}</span>
+                <span>Id: {{ item.targetIdentifier }}</span>
               </p>
               <p class="text-[#565252] text-[14px] tracking-[5%] font-bold leading-[150%]">
                 <span>{{ format(item.amount) }}</span>
@@ -109,15 +109,12 @@ const { format } = useCurrency()
                 {{ cartStore.cartItemCount }}
               </p>
             </div>
-            <div v-for="entity in cartStore.items" :key="entity.productId" class="grid grid-cols-[1fr_auto_1fr] overflow-hidden mb-2.5">
+            <div v-for="entity in cartStore.items" :key="entity.planId" class="grid grid-cols-[1fr_auto] gap-4 overflow-hidden mb-2.5">
               <p class="truncate">
-                {{ entity.productName }}
-              </p>
-              <p class="px-2">
-                {{ entity.quantity }}
+                {{ entity.planName }}
               </p>
               <p class="text-right">
-                {{ format(cartStore.getLineTotal(entity)) }}
+                {{ format(entity.amount) }}
               </p>
             </div>
             <!-- rovelsub charges -->
