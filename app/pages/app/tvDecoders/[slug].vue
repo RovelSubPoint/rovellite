@@ -364,7 +364,7 @@ function cart() {
                     </div>
                     <div class="w-full bg-secondary py-2 text-black rounded-b-[8px] flex justify-center items-center">
                       <p class="font-bold">
-                        {{ format(plans.price) }}
+                        {{ plans.price }} <span class="font-normal text-sm">/ month</span>
                       </p>
                     </div>
                   </UButton>

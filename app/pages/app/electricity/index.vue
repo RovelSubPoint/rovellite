@@ -81,7 +81,7 @@ const availableDiscos = computed(()=> data.value?.data ?? [])
           v-for="discos in availableDiscos"
           :key="discos.slug"
           :to="{
-          path: `/electricity/${discos.slug}`,
+          path: `/`,
           // work on these link here
           query: {
               billerId: discos.coralpay_biller_id,
