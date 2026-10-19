@@ -1,5 +1,4 @@
 <script setup lang="ts">
-
 interface Biller {
   id: string
   name: string
@@ -40,8 +39,7 @@ const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersR
     category: 'betting',
   },
   // immediate: !!getUser(),
-}
-)
+})
 
 const bettingPartners = computed(() => data.value?.data ?? [])
 console.warn('betting partners', bettingPartners.value)
@@ -80,10 +78,10 @@ console.warn('betting partners', bettingPartners.value)
         :to="{
           path: `/app/betting/${betting.slug}`,
           query: {
-              billerId: betting.coralpay_biller_id,
-              category: betting.category,
-              name: betting.name,
-            },
+            billerId: betting.coralpay_biller_id,
+            category: betting.category,
+            name: betting.name,
+          },
         }"
         class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors"
       >
@@ -95,7 +93,7 @@ console.warn('betting partners', bettingPartners.value)
         </div>
       </NuxtLink>
     </section>
-   <p v-else class="text-center text-gray-500">
+    <p v-else class="text-center text-gray-500">
       No betting partners are available right now.
     </p>
   </main>

@@ -4,7 +4,7 @@ import type { coralPayCustomerDataSchema } from '#shared/validations/coralpay.sc
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 import { z } from 'zod'
 
-const { addToCart } = useAddToCart()
+const cartStore = useCartStore()
 const route = useRoute()
 const toast = useToast()
 const { format } = useCurrency()
@@ -46,6 +46,7 @@ useSeoMeta({
 const { data, status, error, refresh } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
   query: {
     biller: route.params.slug,
+    productType: 'paytv'
     // biller: 'DSTV',
   },
 })
@@ -194,7 +195,7 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
 }
 
 function cart() {
-  addToCart({
+  cartStore.addToCart({
     planId: selectedPlan.value?.id ?? '',
     amount: selectedPlan.value?.price ?? 0,
     targetIdentifier: state.decoderNumber ?? '',

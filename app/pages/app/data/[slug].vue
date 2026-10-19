@@ -9,7 +9,7 @@ import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
 
 // const { getUser } = useAuth()
-const { addToCart } = useAddToCart()
+const cartStore = useCartStore()
 const { displayedBalance } = await useWallet()
 const { format } = useCurrency()
 const toast = useToast()
@@ -87,18 +87,10 @@ const dataItemsTab = ref<TabsItem[]>([
   },
 ])
 
-// if (import.meta.client) {
-//   const stop = watch(() => getUser(), (user) => {
-//     if (user && !result.value) {
-//       refresh()
-//       stop()
-//     }
-//   }, { immediate: true })
-// }
-
 const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
   query: {
     biller: route.params.slug,
+    productType: 'data'
     // biller: 'MTN',
   },
 })
@@ -106,7 +98,7 @@ const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPl
 const subplans = computed(() => data.value?.data ?? [])
 
 function cart() {
-  addToCart({
+  cartStore.addToCart({
     planId: selectedPlan.value?.id ?? '',
     amount: selectedPlan.value?.price ?? 0,
     targetIdentifier: state.phoneNumber ?? '',

@@ -32,7 +32,7 @@ const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersR
   key: 'data-plans',
   watch: false,
   query: {
-    category: 'airtime_and_data',
+    category: 'data',
   },
 })
 
