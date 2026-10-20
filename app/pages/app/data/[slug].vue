@@ -176,7 +176,8 @@ async function payNow(plan: SubscriptionPlan) {
   })
   // refresh the wallet balance here (whatever feeds `displayedBalance`)
   refreshWallet()
-  // refresh table on dashboard ?
+  // refresh table on dashboard 
+  refreshNuxtData('transactions')
 }
 
 type Slide
