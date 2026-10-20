@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import type { FormSubmitEvent } from '@nuxt/ui'
-
+// import type { FormSubmitEvent } from '@nuxt/ui'
+import type { DropdownMenuItem } from '@nuxt/ui'
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 
 import { z } from 'zod'
@@ -35,6 +35,17 @@ const { displayedBalance } = await useWallet()
 const route = useRoute()
 const toast = useToast()
 const { format } = useCurrency()
+
+const beneficiaries = ref<DropdownMenuItem[]>([
+  {
+    label: 'Suleiman',
+    description: '07095057433'
+  },
+  {
+    label: 'Akorede',
+    description: '09085027435'
+  }
+])
 
 definePageMeta({
   title: 'Buy Airtime',
@@ -239,7 +250,7 @@ function slideProps(item: Slide) {
     </div> -->
     <section class="max-w-200 mx-auto">
       <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
-        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
+        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
           <UInput
             v-model="state.phoneNumber"
             :avatar="{
@@ -250,11 +261,16 @@ function slideProps(item: Slide) {
             variant="outline"
             placeholder="Enter Phone Number"
           />
+          <div>
+            <UDropdownMenu :items="beneficiaries">
+              <UButton icon="i-lucide-user-round" color="neutral" variant="outline" />
+            </UDropdownMenu>
+          </div>
         </div>
-        <div class="w-full sm:max-w-lg mx-auto border border-red-400">
+        <div class="w-full sm:max-w-lg mx-auto">
           <div class="">
-            <p class="mb-2 font-semibold text-[#4D5155]">
-              Top Up Data
+            <p class="mb-4 font-semibold text-[#4D5155]">
+              Select an amount
             </p>
           </div>
           <!--radio group button tiles-->
@@ -265,10 +281,12 @@ function slideProps(item: Slide) {
             variant="card"
             indicator="hidden"
             :ui="{
-              fieldset: 'grid grid-cols-4 gap-3',
-              item: 'justify-center text-center',
+              fieldset: 'grid grid-cols-3 gap-3',
+              item: 'justify-center text-center border p-2',
+              wrapper: 'rounded-md bg-secondary flex items-center justify-center p-4',
+              label: 'text-primary font-semibold md:font-bold',
             }"
-            class="border mb-4"
+            class="mb-4 text-primary"
             />
           </div>
           <div class="flex gap-4 justify-between items-center">

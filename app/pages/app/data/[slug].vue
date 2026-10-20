@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import type { TabsItem } from '@nuxt/ui'
+import type { DropdownMenuItem } from '@nuxt/ui'
+
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 
 import { z } from 'zod'
@@ -7,13 +9,6 @@ import { z } from 'zod'
 import EarnSlide from '@/components/slides/EarnSlide.vue'
 import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
-
-// const { getUser } = useAuth()
-const cartStore = useCartStore()
-const { displayedBalance } = await useWallet()
-const { format } = useCurrency()
-const toast = useToast()
-const route = useRoute()
 
 interface SubscriptionPlan {
   id: string
@@ -32,9 +27,22 @@ interface SubscriptionPlansResponse {
   timestamp: string
 }
 
-// const slug = route.params.slug as string
-// const billerId = route.query.billerId as string
-// const category = route.query.category as string
+const cartStore = useCartStore()
+const { displayedBalance } = await useWallet()
+const { format } = useCurrency()
+const toast = useToast()
+const route = useRoute()
+
+const beneficiaries = ref<DropdownMenuItem[]>([
+  {
+    label: 'Suleiman',
+    description: '07095057433'
+  },
+  {
+    label: 'Akorede',
+    description: '09085027435'
+  }
+])
 
 definePageMeta({
   title: 'Buy Data',
@@ -43,7 +51,6 @@ definePageMeta({
 })
 
 const _formSchema = z.object({
-//   plan: z.string().min(1, 'Please select a plan'),
   phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
 })
 
@@ -192,7 +199,7 @@ function slideProps(item: Slide) {
     <section v-else-if="subplans" class="max-w-200 mx-auto">
       <!-- form body -->
       <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
-        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
+        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
           <UInput
             v-model="state.phoneNumber"
             :avatar="{
@@ -203,6 +210,11 @@ function slideProps(item: Slide) {
             variant="outline"
             placeholder="Enter Phone Number"
           />
+          <div>
+            <UDropdownMenu :items="beneficiaries">
+              <UButton icon="i-lucide-user-round" color="neutral" variant="outline" />
+            </UDropdownMenu>
+          </div>
         </div>
         <!-- <div class="mb-4 border border-indigo-400">
           <pre>{{ subplans }}</pre>
