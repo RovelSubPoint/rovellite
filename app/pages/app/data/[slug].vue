@@ -27,8 +27,9 @@ interface SubscriptionPlansResponse {
   timestamp: string
 }
 
+const { subscribe, isPaying } = useCheckout()
 const cartStore = useCartStore()
-const { displayedBalance } = await useWallet()
+const { displayedBalance, refresh: refreshWallet } = await useWallet()
 const { format } = useCurrency()
 const toast = useToast()
 const route = useRoute()
@@ -50,11 +51,11 @@ definePageMeta({
   middleware: 'auth',
 })
 
-const _formSchema = z.object({
+const formSchema = z.object({
   phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
 })
 
-type Schema = z.output<typeof _formSchema>
+type Schema = z.output<typeof formSchema>
 
 const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
   plan: SubscriptionPlan | null
@@ -139,6 +140,43 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
   finally {
     loading.value = false
   }
+}
+
+// One key per purchase attempt, not per click
+const idempotencyKey = ref<string>()
+
+// Different details = a different purchase, so a new key
+watch(() => [state.phoneNumber], () => {
+  idempotencyKey.value = undefined
+})
+
+async function payNow(plan: SubscriptionPlan) {
+  const parsed = formSchema.safeParse(state)
+  if (!parsed.success) {
+    console.error('[airtime] form invalid:', parsed.error.issues)
+    return
+  }
+
+  idempotencyKey.value ??= crypto.randomUUID()
+
+  const order = await subscribe({
+    planId: plan.id,
+    targetIdentifier: parsed.data.phoneNumber,
+    // amount: parsed.data.amount, // airtime is always variable-amount
+    idempotencyKey: idempotencyKey.value,
+  })
+  if (!order) return // the composable already showed the error; the modal stays open
+
+  idempotencyKey.value = undefined // the next purchase gets a fresh key
+  open.value = false
+  toast.add({
+    title: 'Order placed',
+    description: `${format(order.amount)} airtime to ${order.targetIdentifier} is being processed.`,
+    color: 'success',
+  })
+  // refresh the wallet balance here (whatever feeds `displayedBalance`)
+  refreshWallet()
+  // refresh table on dashboard ?
 }
 
 type Slide
@@ -291,9 +329,9 @@ function slideProps(item: Slide) {
                         :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :label="loading ? 'Adding...' : 'Add to Cart'"
                         @click="plan && itemToCart(plan)"
                       />
-                      <UButton class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" size="xl">
-                        Pay Now
-                      </UButton>
+                      <UButton class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" size="xl" :loading="isPaying" :label="isPaying ? 'Processing...' : 'Pay Now'"
+                      @click="plan && payNow(plan)"
+                      />
                     </div>
                   </div>
                 </DefineFormTemplate>

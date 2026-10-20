@@ -31,7 +31,7 @@ interface SubscriptionPlansResponse {
 // const { addToCart } = useAddToCart()
 const { subscribe, isPaying } = useCheckout()
 const cartStore = useCartStore()
-const { displayedBalance } = await useWallet()
+const { displayedBalance, refresh: refreshWallet } = await useWallet()
 const route = useRoute()
 const toast = useToast()
 const { format } = useCurrency()
@@ -193,6 +193,8 @@ async function payNow(plan: SubscriptionPlan) {
     color: 'success',
   })
   // refresh the wallet balance here (whatever feeds `displayedBalance`)
+   refreshWallet()
+  // refresh table on dashboard ?
 }
 
 type Slide
@@ -238,16 +240,6 @@ function slideProps(item: Slide) {
       </UCarousel>
     </section>
 
-    <!-- <div class="">
-      <SlugSkeleton />
-    </div> -->
-
-    <!-- <div v-if="fetcherror">
-      {{ fetcherror }}
-      <UButton variant="outline" @click="refresh()">
-        Retry
-      </UButton>
-    </div> -->
     <section class="max-w-200 mx-auto">
       <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
