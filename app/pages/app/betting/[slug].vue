@@ -3,7 +3,7 @@ import type { Package } from '@@/shared/types/biller-types'
 import type { FormSubmitEvent } from '@nuxt/ui'
 import { z } from 'zod'
 
-const { addToCart } = useAddToCart()
+const cartStore = useCartStore()
 const route = useRoute()
 const toast = useToast()
 
@@ -90,7 +90,7 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
 }
 
 function cart() {
-  addToCart({
+  cartStore.addToCart({
     planId: selectedBet.value?.name ?? state.agent ?? '',
     amount: Number(state.amount),
     targetIdentifier: state.id ?? '',

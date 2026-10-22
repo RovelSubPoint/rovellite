@@ -31,7 +31,8 @@ export function useCheckout() {
   }
 
   async function subscribe(input: SubscribeInput): Promise<SubscribeResult | null> {
-    if (isPaying.value) return null
+    if (isPaying.value)
+      return null
     isPaying.value = true
 
     try {
@@ -46,7 +47,8 @@ export function useCheckout() {
       })
 
       // apiResponse.error may arrive as a normal body, so check the flag too
-      if (!res.success) return fail(res.message)
+      if (!res.success)
+        return fail(res.message)
       return res.data
     }
     catch (e: any) {
@@ -57,8 +59,10 @@ export function useCheckout() {
         // The endpoint's own messages, e.g. "Insufficient wallet balance..."
         return fail(e.data?.message ?? 'Please check your details and try again.')
       }
-      if (status === 401) return fail('Your session has expired. Please sign in again.')
-      if (!status) return fail('Check your connection and try again. You won\'t be charged twice.')
+      if (status === 401)
+        return fail('Your session has expired. Please sign in again.')
+      if (!status)
+        return fail('Check your connection and try again. You won\'t be charged twice.')
       return fail('Something went wrong. Please try again.')
     }
     finally {

@@ -46,7 +46,7 @@ useSeoMeta({
 const { data, status, error, refresh } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
   query: {
     biller: route.params.slug,
-    productType: 'paytv'
+    productType: 'paytv',
     // biller: 'DSTV',
   },
 })

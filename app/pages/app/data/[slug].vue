@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import type { TabsItem } from '@nuxt/ui'
-import type { DropdownMenuItem } from '@nuxt/ui'
+import type { DropdownMenuItem, TabsItem } from '@nuxt/ui'
 
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 
@@ -37,12 +36,12 @@ const route = useRoute()
 const beneficiaries = ref<DropdownMenuItem[]>([
   {
     label: 'Suleiman',
-    description: '07095057433'
+    description: '07095057433',
   },
   {
     label: 'Akorede',
-    description: '09085027435'
-  }
+    description: '09085027435',
+  },
 ])
 
 definePageMeta({
@@ -64,6 +63,7 @@ const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
 const isDesktop = useMediaQuery('(min-width: 768px)')
 
 const open = ref(false)
+const showSuccess = ref(false)
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 
 function openPlan(plan: SubscriptionPlan) {
@@ -98,7 +98,7 @@ const dataItemsTab = ref<TabsItem[]>([
 const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
   query: {
     biller: route.params.slug,
-    productType: 'data'
+    productType: 'data',
     // biller: 'MTN',
   },
 })
@@ -165,18 +165,15 @@ async function payNow(plan: SubscriptionPlan) {
     // amount: parsed.data.amount, // airtime is always variable-amount
     idempotencyKey: idempotencyKey.value,
   })
-  if (!order) return // the composable already showed the error; the modal stays open
+  if (!order)
+    return // the composable already showed the error; the modal stays open
 
   idempotencyKey.value = undefined // the next purchase gets a fresh key
   open.value = false
-  toast.add({
-    title: 'Order placed',
-    description: `${format(order.amount)} airtime to ${order.targetIdentifier} is being processed.`,
-    color: 'success',
-  })
+  showSuccess.value = true
   // refresh the wallet balance here (whatever feeds `displayedBalance`)
   refreshWallet()
-  // refresh table on dashboard 
+  // refresh table on dashboard
   refreshNuxtData('transactions')
 }
 
@@ -330,8 +327,14 @@ function slideProps(item: Slide) {
                         :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :label="loading ? 'Adding...' : 'Add to Cart'"
                         @click="plan && itemToCart(plan)"
                       />
-                      <UButton class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" size="xl" :loading="isPaying" :label="isPaying ? 'Processing...' : 'Pay Now'"
-                      @click="plan && payNow(plan)"
+
+                      <UButton
+                        class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold"
+                        size="xl"
+                        :loading="isPaying"
+                        :disabled="isPaying"
+                        :label="isPaying ? 'Processing' : 'Pay Now'"
+                        @click="plan && payNow(plan)"
                       />
                     </div>
                   </div>
@@ -383,5 +386,29 @@ function slideProps(item: Slide) {
         </div>
       </div>
     </section>
+    <!-- modals -->
+    <UModal
+      v-model:open="showSuccess"
+      :close="{
+        color: 'primary',
+        variant: 'outline',
+        class: 'rounded-full',
+      }"
+    >
+      <template #content>
+        <div class="h-50 md:h-65 m-4 relative flex flex-col justify-center items-center gap-4">
+          <UButton icon="i-lucide-x" color="neutral" size="sm" variant="subtle" class="rounded-full absolute top-2 right-2" />
+          <span class="rounded-full flex items-center justify-center w-fit">
+            <NuxtImg src="/images/payment-processing.svg" alt="payment svg" class="size-10 md:size-20 text-white" />
+          </span>
+          <p class="text-[18px] md:text-[32px] font-bold text-[#34383D]">
+            Transaction Processing
+          </p>
+          <p class="text-center text-[15px] md:text-[18px] text-[#808385]">
+            Your transaction is being processed completed.
+          </p>
+        </div>
+      </template>
+    </UModal>
   </main>
 </template>

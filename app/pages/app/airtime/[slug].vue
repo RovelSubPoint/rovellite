@@ -34,17 +34,17 @@ const cartStore = useCartStore()
 const { displayedBalance, refresh: refreshWallet } = await useWallet()
 const route = useRoute()
 const toast = useToast()
-const { format } = useCurrency()
+// const { format } = useCurrency()
 
 const beneficiaries = ref<DropdownMenuItem[]>([
   {
     label: 'Suleiman',
-    description: '07095057433'
+    description: '07095057433',
   },
   {
     label: 'Akorede',
-    description: '09085027435'
-  }
+    description: '09085027435',
+  },
 ])
 
 definePageMeta({
@@ -60,43 +60,8 @@ const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
 const isDesktop = useMediaQuery('(min-width: 768px)')
 
 const open = ref(false)
+const showSuccess = ref(false)
 const selectedPlan = ref<SubscriptionPlan | null>(null)
-
-function cart() {
-  cartStore.addToCart({
-    planId: selectedPlan.value?.id ?? '',
-    targetIdentifier: state.phoneNumber ?? '',
-    amount: state.amount ?? 0,
-  })
-
-  console.warn('plan id:', selectedPlan.value?.id)
-  console.warn('amount :', state.amount)
-  console.warn('phone:', state.phoneNumber)
-}
-
-const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
-  query: {
-    biller: route.params.slug,
-    productType: 'airtime'
-    // biller: 'MTN',
-  },
-})
-
-const airtimeOffer = computed(() => {
-  if(data.value?.success) {
-    return data.value.data?.[0] ?? null
-  }
-})
-
-function openPlan(plan: SubscriptionPlan) {
-  selectedPlan.value = plan
-  open.value = true
-}
-
-function onNext() {
-  if (!airtimeOffer.value) return // narrows to `SubscriptionPlan`
-  openPlan(airtimeOffer.value)
-}
 
 const formSchema = z.object({
   amount: z
@@ -113,6 +78,44 @@ const state = reactive<Partial<Schema>>({
   amount: undefined,
   phoneNumber: '',
 })
+
+function cart() {
+  cartStore.addToCart({
+    planId: selectedPlan.value?.id ?? '',
+    targetIdentifier: state.phoneNumber ?? '',
+    amount: state.amount ?? 0,
+  })
+
+  console.warn('plan id:', selectedPlan.value?.id)
+  console.warn('amount :', state.amount)
+  console.warn('phone:', state.phoneNumber)
+}
+
+const { data, refresh: _refreshsub } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
+  query: {
+    biller: route.params.slug,
+    productType: 'airtime',
+    // biller: 'MTN',
+  },
+})
+
+const airtimeOffer = computed(() => {
+  if (data.value?.success) {
+    return data.value.data?.[0] ?? null
+  }
+  return null
+})
+
+function openPlan(plan: SubscriptionPlan) {
+  selectedPlan.value = plan
+  open.value = true
+}
+
+function onNext() {
+  if (!airtimeOffer.value)
+    return // narrows to `SubscriptionPlan`
+  openPlan(airtimeOffer.value)
+}
 
 // Mock API response, swap for your real fetch later
 const plans = [
@@ -183,17 +186,20 @@ async function payNow(plan: SubscriptionPlan) {
     amount: parsed.data.amount, // airtime is always variable-amount
     idempotencyKey: idempotencyKey.value,
   })
-  if (!order) return // the composable already showed the error; the modal stays open
+  if (!order)
+    return // the composable already showed the error; the modal stays open
 
   idempotencyKey.value = undefined // the next purchase gets a fresh key
   open.value = false
-  toast.add({
-    title: 'Order placed',
-    description: `${format(order.amount)} airtime to ${order.targetIdentifier} is being processed.`,
-    color: 'success',
-  })
+  showSuccess.value = true
+
+  // toast.add({
+  //   title: 'Order placed',
+  //   description: `${format(order.amount)} airtime to ${order.targetIdentifier} is being processed.`,
+  //   color: 'success',
+  // })
   // refresh the wallet balance here (whatever feeds `displayedBalance`)
-   refreshWallet()
+  refreshWallet()
   // refresh table on dashboard
   refreshNuxtData('transactions')
 }
@@ -266,114 +272,147 @@ function slideProps(item: Slide) {
               Select an amount
             </p>
           </div>
-          <!--radio group button tiles-->
+          <!-- radio group button tiles -->
           <div>
             <URadioGroup
-            v-model="state.amount"
-            :items="itemsTiles"
-            variant="card"
-            indicator="hidden"
-            :ui="{
-              fieldset: 'grid grid-cols-3 gap-3',
-              item: 'justify-center text-center border p-2',
-              wrapper: 'rounded-md bg-secondary flex items-center justify-center p-4',
-              label: 'text-primary font-semibold md:font-bold',
-            }"
-            class="mb-4 text-primary"
+              v-model="state.amount"
+              :items="itemsTiles"
+              variant="card"
+              indicator="hidden"
+              :ui="{
+                fieldset: 'grid grid-cols-4 gap-3',
+                item: 'justify-center text-center border p-2',
+                wrapper: 'rounded-md bg-secondary flex items-center justify-center p-4',
+                label: 'text-primary font-semibold md:font-bold',
+              }"
+              class="mb-4 text-primary"
             />
           </div>
           <div class="flex gap-4 justify-between items-center">
-            <UInput v-model="state.amount" :ui="{
-    base: 'rounded-none border-0 ring-0 outline-0 border-b border-accented focus:border-primary focus-visible:border-primary'
-  }" icon="i-lucide-hash" variant="none" class="rounded-none outline-none border-none"  placeholder="100-200,000" />
-            <UButton @click="onNext()">Next</UButton>
+            <UInput
+              v-model="state.amount" :ui="{
+                base: 'rounded-none border-0 ring-0 outline-0 border-b border-accented focus:border-primary focus-visible:border-primary',
+              }" icon="i-lucide-hash" variant="none" class="rounded-none outline-none border-none" placeholder="100-200,000"
+            />
+            <UButton @click="onNext()">
+              Next
+            </UButton>
 
-                <DefineFormTemplate v-slot="{ plan }">
-                  <div class="space-y-2.5">
-                    <div class="flex justify-between items-center">
-                      <h4>Service Provider</h4>
-                      <span class="flex items-center gap-2">
-                        <NuxtImg src="/images/rs-placeholder.png" class="w-10 h-10" alt="placeholder" />
-                        <p class="text-[#676A6D] font-bold">Airtime</p>
-                      </span>
-                    </div>
-                    <div class="flex justify-between gap-4 items-center">
-                      <h4>Package</h4>
-                      <h4 class="text-[#676A6D] font-bold text-ellipsis truncate text-nowrap">
-                        {{ plan?.name }}
-                      </h4>
-                    </div>
-                    <div class="flex justify-between items-center">
-                      <h4>Phone Number</h4>
-                      <h4 class="text-[#676A6D] font-bold">
-                        {{ state.phoneNumber }}
-                      </h4>
-                    </div>
-                    <div class="flex justify-between items-center">
-                      <h4>Save Beneficiary</h4>
-                      <USwitch />
-                    </div>
-                    <div class="flex justify-between items-center">
-                      <h4>Bonus To Earn</h4>
-                      <span class="bg-secondary text-primary rounded-lg p-2">
-                        #20 Cashback
-                      </span>
-                    </div>
-                    <USeparator />
-                    <div class="flex justify-between items-center">
-                      <h4>Amount</h4>
-                      <span class="text-primary">
-                        {{ state.amount }}
-                      </span>
-                    </div>
-                    <USeparator />
+            <DefineFormTemplate v-slot="{ plan }">
+              <div class="space-y-2.5">
+                <div class="flex justify-between items-center">
+                  <h4>Service Provider</h4>
+                  <span class="flex items-center gap-2">
+                    <NuxtImg src="/images/rs-placeholder.png" class="w-10 h-10" alt="placeholder" />
+                    <p class="text-[#676A6D] font-bold">Airtime</p>
+                  </span>
+                </div>
+                <div class="flex justify-between gap-4 items-center">
+                  <h4>Package</h4>
+                  <h4 class="text-[#676A6D] font-bold text-ellipsis truncate text-nowrap">
+                    {{ plan?.name }}
+                  </h4>
+                </div>
+                <div class="flex justify-between items-center">
+                  <h4>Phone Number</h4>
+                  <h4 class="text-[#676A6D] font-bold">
+                    {{ state.phoneNumber }}
+                  </h4>
+                </div>
+                <div class="flex justify-between items-center">
+                  <h4>Save Beneficiary</h4>
+                  <USwitch />
+                </div>
+                <div class="flex justify-between items-center">
+                  <h4>Bonus To Earn</h4>
+                  <span class="bg-secondary text-primary rounded-lg p-2">
+                    #20 Cashback
+                  </span>
+                </div>
+                <USeparator />
+                <div class="flex justify-between items-center">
+                  <h4>Amount</h4>
+                  <span class="text-primary">
+                    {{ state.amount }}
+                  </span>
+                </div>
+                <USeparator />
 
-                    <div class="bg-[#F9F9FB] flex justify-between items-center p-3 rounded-lg">
-                      <h4>Wallet Balance</h4>
-                      <span class="text-[#676A6D] font-bold">
-                        {{ displayedBalance }}
-                      </span>
-                    </div>
-                    <div class="flex sm:items-start gap-4">
-                      <UButton
-                        :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :label="loading ? 'Adding...' : 'Add to Cart'"
-                        @click="plan && itemToCart(plan)"
-                      />
-                      <UButton class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" size="xl" @click="plan && payNow(plan)" :loading="isPaying">
-                        Pay Now
-                      </UButton>
-                    </div>
-                  </div>
-                </DefineFormTemplate>
+                <div class="bg-[#F9F9FB] flex justify-between items-center p-3 rounded-lg">
+                  <h4>Wallet Balance</h4>
+                  <span class="text-[#676A6D] font-bold">
+                    {{ displayedBalance }}
+                  </span>
+                </div>
+                <div class="flex sm:items-start gap-4">
+                  <UButton
+                    :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :label="loading ? 'Adding...' : 'Add to Cart'"
+                    @click="plan && itemToCart(plan)"
+                  />
+                  <UButton
+                    class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold"
+                    size="xl"
+                    :loading="isPaying"
+                    :disabled="isPaying"
+                    :label="isPaying ? 'Processing' : 'Pay Now'"
+                    @click="plan && payNow(plan)"
+                  />
+                </div>
+              </div>
+            </DefineFormTemplate>
 
             <UModal
-                  v-if="isDesktop" v-model:open="open" :close="{
-                    color: 'primary',
-                    icon: 'i-lucide-circle-x',
-                    variant: 'ghost',
-                    class: 'rounded-full',
-                  }" :ui="{ header: 'min-h-min', close: 'absolute top-4 inset-s-4 w-fit' }"
-                >
-                  <template #body>
-                    <ReuseFormTemplate :plan="selectedPlan" />
-                  </template>
-                </UModal>
+              v-if="isDesktop" v-model:open="open" :close="{
+                color: 'primary',
+                icon: 'i-lucide-circle-x',
+                variant: 'ghost',
+                class: 'rounded-full',
+              }" :ui="{ header: 'min-h-min', close: 'absolute top-4 inset-s-4 w-fit' }"
+            >
+              <template #body>
+                <ReuseFormTemplate :plan="selectedPlan" />
+              </template>
+            </UModal>
 
-                <UDrawer
-                  v-else v-model:open="open" :ui="{ actions: 'm-0' }" :close="{
-                    color: 'neutral',
-                    icon: 'i-lucide-circle-x',
-                    variant: 'ghost',
-                    class: 'rounded-full',
-                  }"
-                >
-                  <template #body>
-                    <ReuseFormTemplate :plan="selectedPlan" />
-                  </template>
-                </UDrawer>
+            <UDrawer
+              v-else v-model:open="open" :ui="{ actions: 'm-0' }" :close="{
+                color: 'neutral',
+                icon: 'i-lucide-circle-x',
+                variant: 'ghost',
+                class: 'rounded-full',
+              }"
+            >
+              <template #body>
+                <ReuseFormTemplate :plan="selectedPlan" />
+              </template>
+            </UDrawer>
           </div>
         </div>
       </div>
+      <!-- modals -->
+      <UModal
+        v-model:open="showSuccess"
+        :close="{
+          color: 'primary',
+          variant: 'outline',
+          class: 'rounded-full',
+        }"
+      >
+        <template #content>
+          <div class="h-50 md:h-65 m-4 relative flex flex-col justify-center items-center gap-4">
+            <UButton icon="i-lucide-x" color="neutral" size="sm" variant="subtle" class="rounded-full absolute top-2 right-2" />
+            <span class="rounded-full flex items-center justify-center w-fit">
+              <NuxtImg src="/images/payment-processing.svg" alt="payment svg" class="size-10 md:size-20 text-white" />
+            </span>
+            <p class="text-[18px] md:text-[32px] font-bold text-[#34383D]">
+              Transaction Processing
+            </p>
+            <p class="text-center text-[15px] md:text-[18px] text-[#808385]">
+              Your transaction is being processed completed.
+            </p>
+          </div>
+        </template>
+      </UModal>
     </section>
   </main>
 </template>
