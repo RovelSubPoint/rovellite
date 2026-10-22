@@ -7,7 +7,7 @@ import {
   selectPrimaryAirtimePlan,
 } from './catalog-taxonomy.ts'
 
-// Whitelist lookup tests 
+// Whitelist lookup tests
 assert.equal(getCatalogItemByVendorSlug('MTN_NIGERIA')?.slug, 'MTN')
 assert.equal(getCatalogItemByVendorSlug('mtn_nigeria')?.slug, 'MTN')
 assert.equal(getCatalogItemByVendorSlug('SMILE')?.slug, 'SMILE')
