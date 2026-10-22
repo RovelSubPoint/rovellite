@@ -6,8 +6,6 @@ import {
   selectPrimaryAirtimePlan,
 } from './catalog-taxonomy.ts'
 
-console.warn('Running catalog taxonomy unit tests...')
-
 // Whitelist lookup tests
 assert.equal(getCatalogItemByVendorSlug('MTN_NIGERIA')?.slug, 'MTN')
 assert.equal(getCatalogItemByVendorSlug('mtn_nigeria')?.slug, 'MTN')
@@ -68,5 +66,3 @@ assert.equal(selectPrimaryAirtimePlan([plan1, plan2, plan3]), plan3)
 assert.equal(selectPrimaryAirtimePlan([plan1, plan2]), plan2)
 assert.equal(selectPrimaryAirtimePlan([plan1]), plan1)
 assert.equal(selectPrimaryAirtimePlan([]), null)
-
-console.warn('All catalog taxonomy unit tests passed successfully!')
