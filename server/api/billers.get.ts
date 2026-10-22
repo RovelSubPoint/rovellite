@@ -1,6 +1,7 @@
 import { createError, defineEventHandler, getQuery } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
+import { resolveCategory } from '#server/utils/catalog-taxonomy'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { CACHE_TTL, cacheKeys, getOrSet } from '#server/utils/redis-cache'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
@@ -57,7 +58,7 @@ async function fetchBillers(
     }))
   }
 
-  const categoryLower = query.category.toLowerCase()
+  const categoryLower = resolveCategory(query.category)
 
   if (categoryLower === 'airtime' || categoryLower === 'data') {
     // Active billers that have at least one active plan with product_type matching requested category
@@ -107,7 +108,7 @@ async function fetchBillers(
     }))
   }
 
-  // Categories like electricity, paytv, betting_and_lottery
+  // Categories like electricity, paytv, betting
   const { data: billers, error } = await adminSupabase
     .from('billers')
     .select('id, name, slug, category, skip_validation')

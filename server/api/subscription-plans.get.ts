@@ -12,7 +12,7 @@ const subscriptionPlansQuerySchema = z.object({
     .string({ error: 'biller query parameter is required' })
     .trim()
     .min(1, { error: 'biller query parameter is required' }),
-  productType: z.enum(['airtime', 'data', 'electricity', 'paytv', 'betting_and_lottery']).optional(),
+  productType: z.enum(['airtime', 'data', 'electricity', 'paytv', 'betting']).optional(),
   service_provider: z.enum(['CORALPAY', 'SOCHITEL']).optional(),
 })
 
@@ -24,7 +24,7 @@ async function fetchPlans(
 ): Promise<SubscriptionPlanRow[]> {
   const isUuid = z.uuid().safeParse(query.biller).success
 
-  // 1. Resolve Biller
+  // Resolve Biller
   let billerQuery = adminSupabase
     .from('billers')
     .select('id, group_slug, category, slug, vendor_slug')
@@ -40,7 +40,7 @@ async function fetchPlans(
 
   const { data: biller } = await billerQuery.maybeSingle()
 
-  // 2. Validate productType requirement for AIRTIME_AND_DATA group billers
+  // Validate productType requirement for AIRTIME_AND_DATA group billers
   if (biller && biller.group_slug === 'AIRTIME_AND_DATA' && !query.productType) {
     throw createError({
       statusCode: 400,
@@ -48,7 +48,7 @@ async function fetchPlans(
     })
   }
 
-  // 3. Fetch Plans
+  // Fetch Plans
   const selectClause = 'id, name, slug, price, product_type, service_provider, is_active, metadata, biller_id, billers(slug, category, group_slug)'
 
   let queryBuilder = adminSupabase

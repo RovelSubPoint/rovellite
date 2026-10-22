@@ -3,6 +3,7 @@ import {
   classifyProductType,
   getCatalogItemByPublicSlug,
   getCatalogItemByVendorSlug,
+  resolveCategory,
   selectPrimaryAirtimePlan,
 } from './catalog-taxonomy.ts'
 
@@ -25,6 +26,18 @@ assert.equal(
   classifyProductType('PAY_TV', 'paytv', 'DSTV', { amount: 5000, slug: 'dstv-padi', name: 'DStv Padi' }),
   'paytv',
 )
+assert.equal(
+  classifyProductType('BETTING_AND_LOTTERY', 'betting', 'BET9JA', { amount: 0, slug: 'bet9ja', name: 'Bet9ja' }),
+  'betting',
+)
+
+// resolveCategory alias tests
+assert.equal(resolveCategory('betting'), 'betting')
+assert.equal(resolveCategory('BETTING'), 'betting')
+assert.equal(resolveCategory('betting_and_lottery'), 'betting')
+assert.equal(resolveCategory('BETTING_AND_LOTTERY'), 'betting')
+assert.equal(resolveCategory('electricity'), 'electricity')
+assert.equal(resolveCategory('paytv'), 'paytv')
 
 // ISP classification (Smile, Spectranet, Swift, IPNX, VDT)
 assert.equal(

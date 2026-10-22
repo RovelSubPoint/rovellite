@@ -5,21 +5,40 @@ export interface CatalogItem {
   kind: 'telco' | 'isp'
 }
 
-export type ProductType = 'airtime' | 'data' | 'electricity' | 'paytv' | 'betting_and_lottery'
+export type ProductType = 'airtime' | 'data' | 'electricity' | 'paytv' | 'betting'
 
 export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
   'airtime',
   'data',
   'electricity',
   'paytv',
-  'betting_and_lottery',
+  'betting',
 ] as const
 
 // Extracted to module level — visible, testable, easy to extend
 const AIRTIME_KEYWORDS = ['airtime', 'prepaid', 'topup', 'recharge'] as const
 
 // Non-airtime group slugs that pass through directly
-const PASSTHROUGH_CATEGORIES = new Set<ProductType>(['electricity', 'paytv', 'betting_and_lottery'])
+const PASSTHROUGH_CATEGORIES = new Set<ProductType>(['electricity', 'paytv', 'betting'])
+
+/**
+ * Maps client-facing category names to their canonical DB `ProductType`.
+ * Centralises aliasing so vendor names like 'betting_and_lottery' never leak
+ * into the public API surface.
+ */
+const CATEGORY_ALIASES: Record<string, ProductType> = {
+  betting_and_lottery: 'betting',
+}
+
+/**
+ * Resolves a raw category string (from query params, DB rows, or vendor feeds)
+ * to its canonical `ProductType`.  Returns the input lowercased when no alias
+ * exists, so callers can pass the result straight to `isValidProductType()`.
+ */
+export function resolveCategory(raw: string): string {
+  const lower = raw.toLowerCase()
+  return CATEGORY_ALIASES[lower] ?? lower
+}
 
 export const CATALOG: readonly CatalogItem[] = [
   { vendorSlug: 'MTN_NIGERIA', slug: 'MTN', name: 'MTN', kind: 'telco' },
