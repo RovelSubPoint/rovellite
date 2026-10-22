@@ -1,6 +1,26 @@
 <script setup lang="ts">
-// import type { Biller } from '#shared/types/biller-types'
-const { getUser } = useAuth()
+interface Biller {
+  id: string
+  name: string
+  slug: string
+  group_slug: string
+  category: string
+  skip_validation: boolean
+  handle_with_product_code: boolean
+  is_restricted: boolean
+  is_active: boolean
+  coralpay_biller_id: number
+  created_at: string
+  updated_at: string
+}
+
+interface BillersResponse {
+  success: boolean
+  message: string
+  data: Biller[]
+  timestamp: string
+}
+
 useSeoMeta({
   title: 'Electricity',
   // change this description to a more relevant one later
@@ -12,20 +32,16 @@ definePageMeta({
   middleware: 'auth',
   keepalive: true,
 })
-const { data: availableDiscos, error: fetcherror, refresh, status } = await useLazyFetch('/api/electricity', {
+const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersResponse>('/api/billers', {
   key: 'disco-list',
-  immediate: !!getUser(),
+  query: {
+    category: 'electricity',
+  },
+  // immediate: !!getUser(),
   watch: false,
 })
 
-// if (import.meta.client) {
-//   const stop = watch(() => getUser(), (user) => {
-//     if (user && !availableDiscos.value) {
-//       refresh()
-//       stop()
-//     }
-//   }, { immediate: true })
-// }
+const availableDiscos = computed(() => data.value?.data ?? [])
 </script>
 
 <template>
@@ -64,15 +80,23 @@ const { data: availableDiscos, error: fetcherror, refresh, status } = await useL
         <NuxtLink
           v-for="discos in availableDiscos"
           :key="discos.slug"
-          :to="`electricity/discoSlug/${discos.slug}`"
+          :to="{
+            path: `/`,
+            // work on these link here
+            query: {
+              billerId: discos.coralpay_biller_id,
+              category: discos.category,
+              name: discos.name,
+            },
+          }"
           class="p-2 sm:p-4 bg-white rounded-lg border md:border-2 border-[#DBF4FF] hover:border-primary transition-colors flex flex-col gap-2 items-center justify-center text-center"
         >
           <span class="rounded-lg sm:p-2 flex items-center justify-center w-15 h-9.5 sm:w-20 sm:h-12.5">
-            <NuxtImg :src="discos.logo" alt="Education Logo" class="object-contain" />
+            <NuxtImg src="/images/rs-placeholder.png" alt="rs placeholder" class="object-contain" />
           </span>
-          <h4 class="font-poppins text-[14px] md:text-[16px] text-[#676A6D] leading-[150%] tracking-[1%] sm:font-bold">
-            {{ discos.name }}
-          </h4>
+          <h2 class="hidden sm:inline-block text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%]">
+            {{ discos.name.toUpperCase() }}
+          </h2>
         </NuxtLink>
       </main>
     </section>

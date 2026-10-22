@@ -45,7 +45,7 @@ definePageMeta({
           </p>
           <UButton label="Clear all" variant="ghost" class="rounded-sm px-1 py-0.5 text-[#808385] outline outline-[#80838554] text-sm" :ui="{ leadingIcon: 'size-3' }" @click="cartStore.clearCart" />
         </div>
-        <CartItem v-for="items in cartStore.items" :key="items.productId" class="py-3 border-b border-muted" :product-id="items.productId" :amount="items.amount || 0" :biller-slug="items?.billerSlug" :product-name="items.productName" :image="items.image" :customer-reference="items.customerReference" :quantity="items.quantity" />
+        <CartItem v-for="items in cartStore.items" :id="items.id" :key="items.planId" class="py-3 border-b border-muted" :plan-id="items.planId" :amount="items.amount || 0" :biller-slug="items?.billerSlug" :plan-name="items.planName" :target-identifier="items.targetIdentifier" />
       </section>
 
       <!-- Cart Summary -->

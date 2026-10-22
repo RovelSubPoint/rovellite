@@ -4,7 +4,7 @@ import type { FormSubmitEvent } from '@nuxt/ui'
 
 import { z } from 'zod'
 
-const { addToCart } = useAddToCart()
+// const cartStore = useCartStore()
 const route = useRoute()
 const toast = useToast()
 const { getUser } = useAuth()
@@ -107,17 +107,17 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
   })
 }
 
-function cart() {
-  addToCart({
-    productName: selectedPlan.value?.name ?? '',
-    productId: selectedPlan.value?.id ?? 0,
-    billerId: selectedPlan.value?.billerId ?? 0,
-    amount: Number(state.amount) || 0,
-    customerReference: state.meterNumber ?? '',
-    image: discoSlug.value?.image,
-    quantity: 1,
-  })
-}
+// function cart() {
+//   cartStore.addToCart({
+//     productName: selectedPlan.value?.name ?? '',
+//     productId: selectedPlan.value?.id ?? 0,
+//     billerId: selectedPlan.value?.billerId ?? 0,
+//     amount: Number(state.amount) || 0,
+//     customerReference: state.meterNumber ?? '',
+//     image: discoSlug.value?.image,
+//     quantity: 1,
+//   })
+// }
 </script>
 
 <template>
@@ -166,7 +166,7 @@ function cart() {
               </UFormField>
 
               <div class="flex gap-4 md:justify-between px-0 sm:px-6">
-                <UButton class="w-full flex justify-center items-center font-bold text-[16px] sm:text-[20px] text-black bg-[#999999] rounded-full" @click="cart">
+                <UButton class="w-full flex justify-center items-center font-bold text-[16px] sm:text-[20px] text-black bg-[#999999] rounded-full">
                   <template #leading>
                     <Icon name="i-lucide-shopping-cart" class="hidden md:inline" />
                   </template>

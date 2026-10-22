@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { TabsItem } from '@nuxt/ui'
+import type { coralPayCustomerDataSchema } from '#shared/validations/coralpay.schema'
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 import { z } from 'zod'
 
-// const { addToCart } = useAddToCart()
+const cartStore = useCartStore()
 const route = useRoute()
 const toast = useToast()
 const { format } = useCurrency()
@@ -45,7 +46,8 @@ useSeoMeta({
 const { data, status, error, refresh } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
   query: {
     biller: route.params.slug,
-    // biller: 'MTN',
+    productType: 'paytv',
+    // biller: 'DSTV',
   },
 })
 
@@ -71,13 +73,20 @@ const ExclusivePayTvItemsTab = ref<TabsItem[]>([
   },
 ])
 
-// form validation schema w/ zod
-const _formSchema = z.object({
-  decoderNumber: z.string()
-    .regex(/^\d{11}$/, 'Enter a valid 11-digit meter number'),
+const formSchema = z.object({
+  decoderNumber: z
+    .string()
+    .trim()
+    .regex(/^\d{11}$/, 'Enter a valid 11-digit decoder number'),
 })
 
-type Schema = z.output<typeof _formSchema>
+type Schema = z.output<typeof formSchema>
+
+const state = reactive<Partial<Schema>>({
+  decoderNumber: '', // back to an empty string
+})
+
+const customerData = ref<z.infer<typeof coralPayCustomerDataSchema> | null>(null)
 
 const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
   plan: SubscriptionPlan | null
@@ -93,10 +102,65 @@ function openPlan(plan: SubscriptionPlan) {
   open.value = true
 }
 
-// form initial values
-const state = reactive<Partial<Schema>>({
-  decoderNumber: '',
+const loadingCustomerInfo = ref(false)
+
+const decoderNumberSchema = formSchema.shape.decoderNumber
+
+watch(() => state.decoderNumber, (value) => {
+  // Always clear first, so the previous customer's details never sit under a new number
+  customerData.value = null
+
+  if (!decoderNumberSchema.safeParse(value).success)
+    return
+
+  lookup()
 })
+
+async function lookup() {
+  loadingCustomerInfo.value = true
+  try {
+    const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
+      method: 'POST',
+      // body: {
+      //   subscriptionPlanId: ,
+      //   customerId: state.decoderNumber,
+      //   amount: selectedPlan.price,
+      // },
+      body: {
+        subscriptionPlanId: '094542d5-7d34-57af-ac3f-f27569275e0f',
+        customerId: 2324541,
+        amount: 12000,
+      },
+    })
+
+    if (error.value) {
+      toast.add({
+        title: 'Failed to run customer enquiry',
+      })
+      console.warn(error.value)
+    }
+    else if (data.value) {
+      if (data.value.success) {
+      // narrowed to the success shape, so .data is typed
+        customerData.value = data.value.data
+        toast.add({ title: 'Successfully ran customer enquiry' })
+      }
+      else {
+        toast.add({
+          title: 'Failed to run customer enquiry',
+          description: data.value.message,
+          color: 'error',
+        })
+      }
+    }
+  }
+  catch (error: any) {
+    throw createError(error)
+  }
+  finally {
+    loadingCustomerInfo.value = false
+  }
+}
 
 const loading = ref(false)
 async function itemToCart(selectedItem: SubscriptionPlan) {
@@ -111,9 +175,12 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
       },
     })
 
-    toast.add({
-      title: 'Cart validated successfully',
-    })
+    cart() // push to cart store now that validation passed
+    open.value = false
+
+    // toast.add({
+    //   title: 'Cart validated successfully',
+    // })
   }
   catch (err) {
     toast.add({
@@ -122,57 +189,18 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
       color: 'error',
     })
   }
+  finally {
+    loading.value = false
+  }
 }
 
-// async function onSubmit(event: FormSubmitEvent<Schema>) {
-//   loadspinner.value = true
-//   try {
-//     const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
-//       method: 'POST',
-//       body: {
-//         customerId: event.data.decoderNumber,
-//         productName: event.data.plan,
-//         billerSlug: route.params.slug,
-//       },
-//     })
-
-//     if (error.value) {
-//       toast.add({
-//         title: 'Failed to run customer enquiry',
-//       })
-//       console.warn(error.value)
-//     }
-//     else if (data.value) {
-//       console.warn(data.value)
-//       toast.add({
-//         title: 'Successfully ran customer enquiry',
-//       })
-//     }
-//   }
-//   catch (error: any) {
-//     throw createError(error)
-//   }
-//   finally {
-//     state.decoderNumber = ''
-//     state.plan = ''
-//     state.price = ''
-//     loadspinner.value = false
-//   }
-// }
-
-// function cart() {
-//   const selectedPlanDetails = selectPlan.value.find(plan => plan.name === state.plan)
-
-//   addToCart({
-//     productName: selectedPlanDetails?.name ?? '',
-//     productId: selectedPlanDetails?.id ?? 0,
-//     amount: selectedPlanDetails?.amount ?? 0,
-//     billerId: selectedPlanDetails?.billerId ?? 0,
-//     customerReference: state.decoderNumber ?? '',
-//     image: decodeInfo.value?.image,
-//     quantity: 1,
-//   })
-// }
+function cart() {
+  cartStore.addToCart({
+    planId: selectedPlan.value?.id ?? '',
+    amount: selectedPlan.value?.price ?? 0,
+    targetIdentifier: state.decoderNumber ?? '',
+  })
+}
 </script>
 
 <template>
@@ -209,14 +237,32 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
       <!-- form body -->
       <div class="border-2 border-[#E3EDF0] p-4 sm:px-6">
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
-          <UFormField label="SmartCard Number" class="w-full">
-            <UInput
-              v-model="state.decoderNumber"
-              size="xl" class="w-full"
-              variant="outline"
-              placeholder="5444xxxxxxx"
-            />
-          </UFormField>
+          <UForm :schema="formSchema" :state="state" class="w-full max-w-3xl">
+            <UFormField label="SmartCard Number" name="decoderNumber" required class="w-full">
+              <UInput
+                v-model="state.decoderNumber"
+                type="text"
+                inputmode="numeric"
+                :loading="loadingCustomerInfo"
+                size="xl" class="w-full"
+                variant="outline"
+                placeholder="5444xxxxxxx"
+                validate-on="blur"
+                :maxlength="11"
+              />
+            </UFormField>
+            <!-- <UButton type="submit" class="mt-2" @click="lookup">Validate</UButton> -->
+            <p v-if="customerData?.customer" class="mt-2 text-success font-normal text-sm flex gap-2 items-center">
+              <svg xmlns="http://www.w3.org/2000/svg" width="1em" height="1em" viewBox="0 0 24 24">
+                <path d="M0 0h24v24H0z" fill="none" />
+                <g fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2">
+                  <path d="m16 11l2 2l4-4m-6 12v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+                  <circle cx="9" cy="7" r="4" />
+                </g>
+              </svg>
+              <span>{{ customerData?.customer.customerName }}</span>
+            </p>
+          </UForm>
         </div>
         <div class="mb-2 sm:max-w-lg mx-auto flex justify-between items-center w-full">
           <p>Save Beneficiary</p>
@@ -319,7 +365,7 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
                     </div>
                     <div class="w-full bg-secondary py-2 text-black rounded-b-[8px] flex justify-center items-center">
                       <p class="font-bold">
-                        {{ format(plans.price) }}
+                        {{ plans.price }} <span class="font-normal text-sm">/ month</span>
                       </p>
                     </div>
                   </UButton>

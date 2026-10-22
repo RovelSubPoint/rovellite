@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import type { TabsItem } from '@nuxt/ui'
+import type { DropdownMenuItem, TabsItem } from '@nuxt/ui'
+
 import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 
 import { z } from 'zod'
@@ -8,15 +9,8 @@ import EarnSlide from '@/components/slides/EarnSlide.vue'
 import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
 
-// const { getUser } = useAuth()
-const { addToCart } = useAddToCart()
-const { displayedBalance } = await useWallet()
-const { format } = useCurrency()
-const toast = useToast()
-const route = useRoute()
-
 interface SubscriptionPlan {
-  id: number
+  id: string
   name: string
   slug: string
   price: number
@@ -32,9 +26,23 @@ interface SubscriptionPlansResponse {
   timestamp: string
 }
 
-// const slug = route.params.slug as string
-// const billerId = route.query.billerId as string
-// const category = route.query.category as string
+const { subscribe, isPaying } = useCheckout()
+const cartStore = useCartStore()
+const { displayedBalance, refresh: refreshWallet } = await useWallet()
+const { format } = useCurrency()
+const toast = useToast()
+const route = useRoute()
+
+const beneficiaries = ref<DropdownMenuItem[]>([
+  {
+    label: 'Suleiman',
+    description: '07095057433',
+  },
+  {
+    label: 'Akorede',
+    description: '09085027435',
+  },
+])
 
 definePageMeta({
   title: 'Buy Data',
@@ -42,12 +50,11 @@ definePageMeta({
   middleware: 'auth',
 })
 
-const _formSchema = z.object({
-//   plan: z.string().min(1, 'Please select a plan'),
+const formSchema = z.object({
   phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
 })
 
-type Schema = z.output<typeof _formSchema>
+type Schema = z.output<typeof formSchema>
 
 const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
   plan: SubscriptionPlan | null
@@ -56,6 +63,7 @@ const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
 const isDesktop = useMediaQuery('(min-width: 768px)')
 
 const open = ref(false)
+const showSuccess = ref(false)
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 
 function openPlan(plan: SubscriptionPlan) {
@@ -87,18 +95,10 @@ const dataItemsTab = ref<TabsItem[]>([
   },
 ])
 
-// if (import.meta.client) {
-//   const stop = watch(() => getUser(), (user) => {
-//     if (user && !result.value) {
-//       refresh()
-//       stop()
-//     }
-//   }, { immediate: true })
-// }
-
 const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
   query: {
     biller: route.params.slug,
+    productType: 'data',
     // biller: 'MTN',
   },
 })
@@ -106,13 +106,10 @@ const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPl
 const subplans = computed(() => data.value?.data ?? [])
 
 function cart() {
-  addToCart({
-    productName: selectedPlan.value?.name ?? '',
-    productId: selectedPlan.value?.id ?? 0,
-    billerSlug: selectedPlan.value?.billerSlug ?? '',
+  cartStore.addToCart({
+    planId: selectedPlan.value?.id ?? '',
     amount: selectedPlan.value?.price ?? 0,
-    customerReference: state.phoneNumber ?? '',
-    quantity: 1,
+    targetIdentifier: state.phoneNumber ?? '',
   })
 }
 
@@ -143,6 +140,41 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
   finally {
     loading.value = false
   }
+}
+
+// One key per purchase attempt, not per click
+const idempotencyKey = ref<string>()
+
+// Different details = a different purchase, so a new key
+watch(() => [state.phoneNumber], () => {
+  idempotencyKey.value = undefined
+})
+
+async function payNow(plan: SubscriptionPlan) {
+  const parsed = formSchema.safeParse(state)
+  if (!parsed.success) {
+    console.error('[airtime] form invalid:', parsed.error.issues)
+    return
+  }
+
+  idempotencyKey.value ??= crypto.randomUUID()
+
+  const order = await subscribe({
+    planId: plan.id,
+    targetIdentifier: parsed.data.phoneNumber,
+    // amount: parsed.data.amount, // airtime is always variable-amount
+    idempotencyKey: idempotencyKey.value,
+  })
+  if (!order)
+    return // the composable already showed the error; the modal stays open
+
+  idempotencyKey.value = undefined // the next purchase gets a fresh key
+  open.value = false
+  showSuccess.value = true
+  // refresh the wallet balance here (whatever feeds `displayedBalance`)
+  refreshWallet()
+  // refresh table on dashboard
+  refreshNuxtData('transactions')
 }
 
 type Slide
@@ -203,7 +235,7 @@ function slideProps(item: Slide) {
     <section v-else-if="subplans" class="max-w-200 mx-auto">
       <!-- form body -->
       <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
-        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4 border-indigo-400">
+        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
           <UInput
             v-model="state.phoneNumber"
             :avatar="{
@@ -214,6 +246,11 @@ function slideProps(item: Slide) {
             variant="outline"
             placeholder="Enter Phone Number"
           />
+          <div>
+            <UDropdownMenu :items="beneficiaries">
+              <UButton icon="i-lucide-user-round" color="neutral" variant="outline" />
+            </UDropdownMenu>
+          </div>
         </div>
         <!-- <div class="mb-4 border border-indigo-400">
           <pre>{{ subplans }}</pre>
@@ -290,9 +327,15 @@ function slideProps(item: Slide) {
                         :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :label="loading ? 'Adding...' : 'Add to Cart'"
                         @click="plan && itemToCart(plan)"
                       />
-                      <UButton class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" size="xl">
-                        Pay Now
-                      </UButton>
+
+                      <UButton
+                        class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold"
+                        size="xl"
+                        :loading="isPaying"
+                        :disabled="isPaying"
+                        :label="isPaying ? 'Processing' : 'Pay Now'"
+                        @click="plan && payNow(plan)"
+                      />
                     </div>
                   </div>
                 </DefineFormTemplate>
@@ -343,5 +386,29 @@ function slideProps(item: Slide) {
         </div>
       </div>
     </section>
+    <!-- modals -->
+    <UModal
+      v-model:open="showSuccess"
+      :close="{
+        color: 'primary',
+        variant: 'outline',
+        class: 'rounded-full',
+      }"
+    >
+      <template #content>
+        <div class="h-50 md:h-65 m-4 relative flex flex-col justify-center items-center gap-4">
+          <UButton icon="i-lucide-x" color="neutral" size="sm" variant="subtle" class="rounded-full absolute top-2 right-2" />
+          <span class="rounded-full flex items-center justify-center w-fit">
+            <NuxtImg src="/images/payment-processing.svg" alt="payment svg" class="size-10 md:size-20 text-white" />
+          </span>
+          <p class="text-[18px] md:text-[32px] font-bold text-[#34383D]">
+            Transaction Processing
+          </p>
+          <p class="text-center text-[15px] md:text-[18px] text-[#808385]">
+            Your transaction is being processed completed.
+          </p>
+        </div>
+      </template>
+    </UModal>
   </main>
 </template>
