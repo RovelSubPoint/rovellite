@@ -119,7 +119,7 @@ watch(() => state.decoderNumber, (value) => {
 async function lookup() {
   loadingCustomerInfo.value = true
   try {
-    const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
+    const { data, error } = await useFetch('/api/customer-enquiry', {
       method: 'POST',
       // body: {
       //   subscriptionPlanId: ,
