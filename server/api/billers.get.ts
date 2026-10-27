@@ -1,6 +1,7 @@
 import { createError, defineEventHandler, getQuery } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
+import { resolveBillerLogo } from '#server/utils/biller-logos'
 import { resolveCategory } from '#server/utils/catalog-taxonomy'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { CACHE_TTL, cacheKeys, getOrSet } from '#server/utils/redis-cache'
@@ -22,6 +23,7 @@ export interface ClientBiller {
   slug: string
   category: string
   skipValidation: boolean
+  image: string
 }
 
 const TELCO_SORT_ORDER: Record<string, number> = {
@@ -55,6 +57,7 @@ async function fetchBillers(
       slug: b.slug,
       category: b.category,
       skipValidation: b.skip_validation ?? false,
+      image: resolveBillerLogo(b.slug, b.category),
     }))
   }
 
@@ -105,6 +108,7 @@ async function fetchBillers(
       slug: b.slug,
       category: categoryLower,
       skipValidation: b.skip_validation ?? false,
+      image: resolveBillerLogo(b.slug, categoryLower),
     }))
   }
 
@@ -127,6 +131,7 @@ async function fetchBillers(
     slug: b.slug,
     category: b.category,
     skipValidation: b.skip_validation ?? false,
+    image: resolveBillerLogo(b.slug, b.category),
   }))
 }
 

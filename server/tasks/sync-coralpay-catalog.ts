@@ -25,6 +25,8 @@ const GROUPS_TO_SYNC = [
   { id: 2, slug: 'PAY_TV', category: 'paytv' },
   { id: 3, slug: 'AIRTIME_AND_DATA', category: 'airtime_and_data' },
   { id: 7, slug: 'BETTING_AND_LOTTERY', category: 'betting' },
+  { id: 5, slug: 'TRANSPORT_AND_TOLL', category: 'transport' },
+  { id: 13, slug: 'EDUCATION', category: 'education' },
 ]
 
 /**

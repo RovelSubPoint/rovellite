@@ -5,7 +5,7 @@ export interface CatalogItem {
   kind: 'telco' | 'isp'
 }
 
-export type ProductType = 'airtime' | 'data' | 'electricity' | 'paytv' | 'betting'
+export type ProductType = 'airtime' | 'data' | 'electricity' | 'paytv' | 'betting' | 'education' | 'transport'
 
 export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
   'airtime',
@@ -13,13 +13,15 @@ export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
   'electricity',
   'paytv',
   'betting',
+  'education',
+  'transport',
 ] as const
 
 // Extracted to module level — visible, testable, easy to extend
 const AIRTIME_KEYWORDS = ['airtime', 'prepaid', 'topup', 'recharge'] as const
 
 // Non-airtime group slugs that pass through directly
-const PASSTHROUGH_CATEGORIES = new Set<ProductType>(['electricity', 'paytv', 'betting'])
+const PASSTHROUGH_CATEGORIES = new Set<ProductType>(['electricity', 'paytv', 'betting', 'education', 'transport'])
 
 /**
  * Maps client-facing category names to their canonical DB `ProductType`.

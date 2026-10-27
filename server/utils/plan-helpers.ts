@@ -2,6 +2,7 @@
 // Used by: subscription-plans.get.ts, cart-validation.post.ts
 // Any route that touches subscription_plans + billers should import from here.
 
+import { resolveBillerLogo } from '#server/utils/biller-logos'
 // Interfaces
 
 export interface PlanMetadata {
@@ -44,6 +45,7 @@ export interface SubscriptionPlanResponse {
   isVariableAmount: boolean
   serviceProvider: string
   billerSlug: string | null
+  image: string
   // metadata intentionally excluded — internal vendor config not sent to client
 }
 
@@ -103,5 +105,6 @@ export function transformPlan(plan: SubscriptionPlanRow): SubscriptionPlanRespon
     isVariableAmount,
     serviceProvider: plan.service_provider,
     billerSlug,
+    image: resolveBillerLogo(billerInfo?.slug ?? billerSlug, billerInfo?.category),
   }
 }
