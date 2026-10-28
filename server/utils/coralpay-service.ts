@@ -109,43 +109,7 @@ export async function getBillersByGroupId(id: number | string): Promise<CoralPay
   )
 }
 
-/**
- * Fetch billers by CoralPay group slug.
- * Cached in Redis for CACHE_TTL.BILLER_GROUP seconds.
- * Returns filtered array of { id, name, slug } to match existing contract.
- */
-export async function getBillersByGroupSlug(slug: string): Promise<Pick<CoralPayBiller, 'id' | 'name' | 'slug'>[]> {
-  return getOrSet(
-    cacheKeys.billerGroupBySlug(slug),
-    async () => {
-      const response = await coralPayFetch<CoralPayBiller[]>(`/billers/group/slug/${slug}`)
-
-      return response.responseData.map(item => ({
-        id: item.id,
-        name: item.name,
-        slug: item.slug,
-      }))
-    },
-    CACHE_TTL.BILLER_GROUP,
-  )
-}
-
 // Package Methods
-
-/**
- * Fetch packages for a biller by numeric ID.
- * Cached in Redis for CACHE_TTL.PACKAGES seconds.
- */
-export async function getPackagesByBillerId(id: number | string): Promise<CoralPayPackage[]> {
-  return getOrSet(
-    cacheKeys.packagesById(id),
-    async () => {
-      const response = await coralPayFetch<CoralPayPackage[]>(`/packages/biller/${id}`)
-      return response.responseData
-    },
-    CACHE_TTL.PACKAGES,
-  )
-}
 
 /**
  * Fetch packages for a biller by slug.

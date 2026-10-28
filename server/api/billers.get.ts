@@ -1,9 +1,12 @@
+import type { ClientBiller } from '#shared/types/client-biller'
 import { createError, defineEventHandler, getQuery } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
+import { resolveBillerLogo } from '#server/utils/biller-logos'
 import { resolveCategory } from '#server/utils/catalog-taxonomy'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { CACHE_TTL, cacheKeys, getOrSet } from '#server/utils/redis-cache'
+
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
 const billersQuerySchema = z.object({
@@ -16,13 +19,7 @@ const billersQuerySchema = z.object({
 
 type BillersQuery = z.infer<typeof billersQuerySchema>
 
-export interface ClientBiller {
-  id: string
-  name: string
-  slug: string
-  category: string
-  skipValidation: boolean
-}
+export type { ClientBiller }
 
 const TELCO_SORT_ORDER: Record<string, number> = {
   'MTN': 1,
@@ -55,6 +52,7 @@ async function fetchBillers(
       slug: b.slug,
       category: b.category,
       skipValidation: b.skip_validation ?? false,
+      image: resolveBillerLogo(b.slug, b.category),
     }))
   }
 
@@ -105,6 +103,7 @@ async function fetchBillers(
       slug: b.slug,
       category: categoryLower,
       skipValidation: b.skip_validation ?? false,
+      image: resolveBillerLogo(b.slug, categoryLower),
     }))
   }
 
@@ -127,6 +126,7 @@ async function fetchBillers(
     slug: b.slug,
     category: b.category,
     skipValidation: b.skip_validation ?? false,
+    image: resolveBillerLogo(b.slug, b.category),
   }))
 }
 

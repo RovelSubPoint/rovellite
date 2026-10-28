@@ -24,8 +24,6 @@ export const CACHE_TTL = {
 // Cache key prefixes
 const PREFIX = {
   BILLER_GROUP_ID: 'coralpay:biller-group:id',
-  BILLER_GROUP_SLUG: 'coralpay:biller-group:slug',
-  PACKAGES_ID: 'coralpay:packages:id',
   PACKAGES_SLUG: 'coralpay:packages:slug',
   CUSTOMER_LOOKUP: 'coralpay:customer-lookup',
   CART_VALIDATION: 'cart:validation',
@@ -110,8 +108,6 @@ export async function invalidateCacheByPrefix(prefix: string): Promise<void> {
 // Domain-Specific Cache Keys
 export const cacheKeys = {
   billerGroupById: (id: string | number) => `${PREFIX.BILLER_GROUP_ID}:${id}`,
-  billerGroupBySlug: (slug: string) => `${PREFIX.BILLER_GROUP_SLUG}:${slug}`,
-  packagesById: (id: string | number) => `${PREFIX.PACKAGES_ID}:${id}`,
   packagesBySlug: (slug: string) => `${PREFIX.PACKAGES_SLUG}:${slug}`,
   customerLookup: (billerSlug: string, customerId: string | number) =>
     `${PREFIX.CUSTOMER_LOOKUP}:${billerSlug}:${customerId}`,

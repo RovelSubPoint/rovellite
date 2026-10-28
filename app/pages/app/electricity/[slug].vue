@@ -79,7 +79,7 @@ const selectedPlan = computed(() =>
 async function onSubmit(event: FormSubmitEvent<Schema>) {
   console.warn('Form submitted with values:', event.data)
 
-  const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
+  const { data, error } = await useFetch('/api/customer-enquiry', {
     method: 'POST',
     body: {
       subscriptionPlanId: selectedPlan.value?.id,

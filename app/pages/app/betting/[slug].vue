@@ -56,7 +56,7 @@ const selectedBet = computed(() =>
 async function onSubmit(event: FormSubmitEvent<Schema>) {
   loadspinner.value = true
   try {
-    const { data, error } = await useFetch('/api/coral-pay/customer-enquiry/customer', {
+    const { data, error } = await useFetch('/api/customer-enquiry', {
       method: 'POST',
       body: {
         subscriptionPlanId: selectedBet.value?.id,
