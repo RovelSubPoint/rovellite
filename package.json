@@ -2,7 +2,7 @@
   "name": "rovellite",
   "type": "module",
   "private": true,
-  "packageManager": "pnpm@10.32.1",
+  "packageManager": "pnpm@12.15.0+sha512.b3951d6d6ff4a9f13dc7cf56cd28d2b8eb37dbcc9c68e52e1e1191873ea9f82a017287ab50baadc5ccc494f036c67c0e47eb13608c2fa36f47711b61ea128e61",
   "scripts": {
     "build": "nuxt build",
     "dev": "nuxt dev",
@@ -39,7 +39,7 @@
     "jspdf": "^4.2.1",
     "lucide-vue-next": "^0.577.0",
     "maska": "^3.2.0",
-    "nuxt": "^4.4.7",
+    "nuxt": "^4.6.3",
     "nuxt-api-shield": "1.0.0",
     "postgres": "^3.4.8",
     "tailwindcss": "^4.2.1",
