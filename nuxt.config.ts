@@ -196,6 +196,9 @@ export default defineNuxtConfig({
       { path: '/api/user/avatar', max: 10, duration: 60, ban: 300 },
       { path: '/api/user/change-password', max: 5, duration: 60, ban: 300 },
       { path: '/api/user/delete-account', max: 3, duration: 60, ban: 300 },
+      { path: '/api/admin/coral-pay/process-payment', max: 5, duration: 60, ban: 300 },
+      { path: '/api/admin/coral-pay/payment-lookup', max: 20, duration: 60, ban: 300 },
+      { path: '/api/admin/virtual-account/query-one', max: 20, duration: 60, ban: 300 },
     ],
   },
 })
