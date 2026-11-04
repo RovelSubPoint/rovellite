@@ -2,6 +2,7 @@ import type { SubscriptionPlanResponse, SubscriptionPlanRow } from '#server/util
 import { createError, defineEventHandler, getQuery } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
+import { VALID_PRODUCT_TYPES } from '#server/utils/catalog-taxonomy'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { transformPlan } from '#server/utils/plan-helpers'
 import { CACHE_TTL, cacheKeys, getOrSet } from '#server/utils/redis-cache'
@@ -12,7 +13,8 @@ const subscriptionPlansQuerySchema = z.object({
     .string({ error: 'biller query parameter is required' })
     .trim()
     .min(1, { error: 'biller query parameter is required' }),
-  productType: z.enum(['airtime', 'data', 'electricity', 'paytv', 'betting']).optional(),
+  // Single source of truth — must stay in step with the product_type CHECK constraint
+  productType: z.enum(VALID_PRODUCT_TYPES).optional(),
   service_provider: z.enum(['CORALPAY', 'SOCHITEL']).optional(),
 })
 

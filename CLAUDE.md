@@ -1,0 +1,352 @@
+# CLAUDE.md — rovellite (RovelSub Point)
+
+Nuxt 4 full-stack app. The `app/` side is the storefront; the `server/` side is a
+Nitro API that sells Nigerian digital services (airtime, data, PayTV, electricity,
+betting, education, transport) out of a prepaid NGN wallet.
+
+Money flow in one line:
+**PalmPay virtual account → webhook credits wallet → wallet debited atomically at
+checkout → background task fulfills the order with CoralPay → refund on failure.**
+
+---
+
+## 🧭 Layout
+
+| Path | Role |
+|---|---|
+| `server/api/` | Nitro route handlers — thin: auth → validate → delegate → `apiResponse` |
+| `server/utils/` | Service layer. All DB, vendor and crypto logic lives here |
+| `server/middleware/` | Global middleware, runs alphabetically: `01.auth-refresh` → `02.csrf` → `admin-guard` |
+| `server/plugins/` | `firebase-admin.ts` — initializes the Admin SDK once at Nitro boot |
+| `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `sync-coralpay-catalog.ts` |
+| `server/database/migrations/` | Hand-written SQL migrations (catalog tables, `product_type` CHECK constraint) |
+| `shared/` | Zod schemas + types imported by **both** client and server |
+| `types/supabase-schema.ts` | Generated DB types (`pnpm db:types`). Never hand-edit |
+
+Aliases in server code: `#server/...`, `#shared/...`, `~~/...` (project root).
+All three appear in the codebase; `#server` / `#shared` are preferred for new code.
+
+---
+
+## 🔐 Authentication
+
+Firebase Auth is the identity provider; Supabase `profiles` is the source of truth
+for role and verification state. **There is no Supabase Auth** — the server always
+talks to Supabase with the service-role key.
+
+**Two accepted credentials, checked in this order by every protected route:**
+
+```ts
+const userId = event.context.user?.uid                    // 1. session cookie
+  || (await verifyAuthToken(event)).decodedToken.uid      // 2. Bearer ID token
+```
+
+1. **Session cookie** — `__session`, httpOnly, `sameSite: lax`, 14-day sliding window.
+   Minted by `createAndSetFirebaseSessionCookie()` on login/verify/sync-user.
+   `01.auth-refresh.ts` verifies it on every request (with revocation check), re-sets
+   the cookie to slide the window, and attaches the decoded claims to
+   `event.context.user`. On failure it clears the cookie and returns JSON only for
+   `/api/*` paths so page requests can still render and redirect client-side.
+2. **Bearer token** — `Authorization: Bearer <firebase idToken>`, verified by
+   `verifyAuthToken()` in `server/utils/auth-verifier.ts`. Throws 401 on a bad header
+   or an invalid token.
+
+**Roles.** `user | admin`, stored in `profiles.role`, mirrored into Firebase custom
+claims. `login.post.ts` re-syncs the claim whenever it drifts from the DB;
+`admin/update-role.post.ts` updates the DB, sets the claim, and revokes refresh
+tokens so the change takes effect immediately. `event.context.user.role` is typed via
+`server/types/h3.d.ts`.
+
+**Ownership rule.** Routes that accept a `userId` (wallet, transactions, BVN,
+virtual-account) resolve it to the caller's own uid and return **403** unless the
+requester is that user or an admin. Keep this pattern on any new user-scoped route.
+
+---
+
+## 🛡️ Request security
+
+`02.csrf.ts` — origin check on `POST/PUT/PATCH/DELETE`. Expected host comes from
+`NUXT_SITE_URL`, falling back to `x-forwarded-host` / `host`. Skipped for `/_nuxt`,
+for `/api/webhook/*` (legitimately cross-origin, RSA-signed instead), and when there
+is no `Origin` header (internal server-side `$fetch`). Mismatch → 403.
+
+`admin-guard.ts` — every `/api/admin/*` path requires `event.context.user.role === 'admin'`.
+Admin routes therefore carry no auth code of their own.
+
+`nuxt-api-shield` (configured in `nuxt.config.ts`) — IP rate limiting, backed by the
+`shield` storage (Redis when `REDIS_URL` is set, memory otherwise). Global 100/60s,
+ban 300s; tighter per-route caps on login (5), signup (3), forgot-password (3),
+BVN verify (3), checkout (20), virtual-account/* (20), PalmPay webhook (50),
+user/avatar (10), user/change-password (5), user/delete-account (3),
+admin/coral-pay/process-payment (5), admin/coral-pay/payment-lookup (20),
+admin/virtual-account/query-one (20).
+
+Webhook signatures: PalmPay uses RSA-SHA1 over an MD5 digest of sorted params
+(`utils/palmpay/sign.ts`); `utils/crypto.ts` holds an HMAC-SHA256 verifier with
+`timingSafeEqual` for providers that sign with a shared secret.
+
+---
+
+## 📐 Response & error contract
+
+Every route returns the envelope from `server/utils/api-response.ts` — never a bare object:
+
+```ts
+apiResponse.success(data, message)          // { success: true, data, message, timestamp }
+apiResponse.error(message, statusCode, code)// { success: false, message, statusCode, error, timestamp }
+apiResponse.validationError(errors)         // adds errors[]: { field, message, code }
+```
+
+Catch blocks delegate to `handleUtilityError(error, fallbackMessage)`, which maps
+ZodError → 400 with per-field detail, Postgres `23505` → 409, Firebase
+`auth/email-already-exists` → 409, H3 `createError` → its own status, everything
+else → 500.
+
+Note the two co-existing styles: most routes **return** the error envelope, while
+`cart/*` re-throws H3 errors (`if (isError(error)) throw error`) so the real status
+code reaches the client. Follow whichever the neighbouring file uses.
+
+---
+
+## 🗃️ Database
+
+Supabase Postgres, accessed via `createAdminSupabaseClient()` (service role, no
+session persistence). Drizzle is installed and `db:generate`/`db:migrate` scripts
+exist, and `utils/drizzle.ts` builds a client from `DATABASE_URL`, but
+`server/database/schema.ts` is absent and nothing imports `db` — **Drizzle is
+currently unused**; all access goes through the Supabase client and RPCs. Schema
+changes live as plain SQL in `server/database/migrations/` (`0001`–`0003`).
+
+**Tables:** `profiles`, `wallets`, `virtual_accounts`, `bvn_verifications`,
+`transactions`, `billers`, `subscription_plans`, `carts`, `cart_items`, `orders`,
+`referrals`.
+
+**Enums:** `order_status` (`PENDING_FULFILLMENT | COMPLETED | FAILED`),
+`service_provider` (`CORALPAY | SOCHITEL`), `user_role`, `user_status`,
+`bvn_verification_status`.
+
+**RPCs — all money movement is a single atomic Postgres function:**
+
+| RPC | Called from | Does |
+|---|---|---|
+| `sync_profile_with_wallet` | signup, sync-user | creates profile + wallet together |
+| `process_subscription_debit` | checkout, subscribe | debits wallet, creates one PENDING order |
+| `process_cart_checkout` | checkout (cart path) | debits once for N items, creates N orders |
+| `reverse_subscription_debit` | `tasks/fulfill.ts` rollback | marks order FAILED, refunds, logs CREDIT txn |
+| `credit_wallet_with_transaction` | PalmPay webhook | credits wallet + writes transaction row |
+
+Never reimplement a debit/credit in TypeScript — call the RPC.
+
+---
+
+## 🛒 Checkout
+
+`POST /api/checkout` is the unified entry point and accepts **either** shape:
+
+- **Subscription** — `subscriptionPlanId` (uuid) + `targetIdentifier` + `idempotencyKey` (uuid), optional `amount` (≥ 50 NGN for variable-price plans).
+- **Cart** — `cartItems[]` + `totalAmount` + `idempotencyKey`.
+
+`POST /api/checkout/subscribe` is the older single-plan route; it calls the same RPC
+inline rather than through `utils/wallet.ts`. Prefer `/api/checkout` for new work.
+
+Both paths:
+
+1. Validate with Zod (`.refine()` enforces the either/or and the conditional requirements).
+2. Authenticate (session or Bearer).
+3. Cart path only: recompute the item sum server-side and reject a `totalAmount`
+   mismatch > 0.001; require every `productId` to be a UUID.
+4. Debit via RPC. Variable-price plans come back with `amount = 0`; the handler then
+   requires the client `amount`, rounds to 2dp, and patches `orders.amount`.
+5. Dispatch `fulfillOrder()` in the background — `event.waitUntil()` when the runtime
+   provides it (Vercel), otherwise a detached promise with a `.catch`.
+6. Return **202 Accepted** with the order id(s). Clients poll `GET /api/orders/:id`.
+
+**Idempotency.** The client key is a UUID; the cart path derives a per-item key as
+`${idempotencyKey}-${index}-${productId}`. A replayed key returns the existing order
+with `alreadyProcessed: true` and skips fulfillment.
+
+`POST /api/cart/validate` prices a plan before checkout (cached 20 min, `expiresAt`
+always computed fresh so a cached entry can't hand back a stale expiry).
+
+---
+
+## 📦 Fulfillment — `server/tasks/fulfill.ts`
+
+Not a stub. Real CoralPay dispatch with ISO 8583 handling.
+
+```
+fulfillOrder(supabase, payload)
+  ├─ guard: order already COMPLETED/FAILED → return
+  ├─ CORALPAY → fulfillCoralPay()
+  │    ├─ read plan metadata.coralpay.packageSlug (throws if missing)
+  │    ├─ read profile (phone + email required by the vendor)
+  │    ├─ save vendor_request, POST /transactions/process-payment
+  │    └─ interpretResponse():
+  │         00        → COMPLETE  → mark COMPLETED + vendor_tx_id + fulfillment_token
+  │         09 / 68   → POLL      → payment-lookup at 10s, 20s, 40s, 80s
+  │         06/25/96  → FAIL      → throw
+  ├─ SOCHITEL → throws "not yet implemented" (deliberate: never fake a completion)
+  └─ catch → rollbackOrder() → reverse_subscription_debit RPC
+```
+
+**The rule that must not be broken:** when polling is exhausted and the transaction
+is still pending, `fulfillCoralPay` returns `null` and the order is **left as
+PENDING_FULFILLMENT for manual reconciliation**. Never auto-reverse a pending
+transaction — the vendor may still settle it and the user would be paid twice.
+
+Transient network errors during polling are swallowed and retried; business-logic
+failures re-throw immediately into rollback.
+
+---
+
+## 🔌 Third-party integrations
+
+**CoralPay** (`utils/coralpay-service.ts`) — the only place raw CoralPay HTTP is
+constructed. Basic auth from `CORALPAY_USERNAME`/`CORALPAY_PASSWORD`, base URL is
+currently the **sandbox** (`sandbox1.coralpay.com`). Vendor errors surface as 502
+("temporarily unavailable"). Billers, packages and customer lookups are cached;
+`processPayment` and `paymentLookup` never are — each call is financial.
+
+**PalmPay** (`utils/palmpay/client.ts`) — signed RSA-SHA1 requests with an
+`Idempotency-Key`, 10s timeout, 3 retries with exponential backoff + jitter. 4xx is a
+hard failure (no retry); 5xx, timeouts and network errors retry. On timeout
+exhaustion it throws **504 with the idempotency key in the message** because the
+remote state is genuinely unknown — verify via the query endpoint rather than
+assuming failure. Structured JSON logs only; never logs bodies, signatures or keys.
+The same client serves EaseID BVN verification via a `baseUrl` override.
+
+**Virtual accounts / deposits.** `POST /api/virtual-account/create` (BVN required),
+`GET /api/virtual-account/:userId` (refreshes status from PalmPay on read),
+`POST /api/virtual-account/update` (status change, authenticated). The raw PalmPay
+lookup by account number is admin-only at `POST /api/admin/virtual-account/query-one`.
+`POST /api/webhook/palmpay` verifies the RSA signature, validates the payload,
+then `processVirtualAccountCredit()`: resolve VA → check wallet is active →
+**dedupe on `transactions.reference`** → `credit_wallet_with_transaction` RPC.
+
+**BVN** (`utils/bvn/verify.ts`) — BVN is SHA-256 hashed before storage; the raw value
+is never persisted. Max 2 user attempts, but `service_error` (including insufficient
+merchant balance) does **not** consume an attempt.
+
+---
+
+## ⚡ Caching — `utils/redis-cache.ts`
+
+Nitro Unstorage on the `redis` mountpoint; Redis when `REDIS_URL` is set, in-memory
+otherwise, so nothing breaks locally. `getOrSet(key, fetcher, ttl)` never caches a
+thrown fetcher, and both read and write failures degrade to a direct fetch rather
+than erroring.
+
+TTLs: biller groups & billers 6h, packages 1h, subscription plans 15m, customer
+lookup 10m, cart validation 20m. Keys are built only through `cacheKeys.*`.
+
+---
+
+## 🗂️ Catalog
+
+`tasks/sync-coralpay-catalog.ts` pulls six CoralPay biller groups (electricity,
+PayTV, airtime & data, betting & lottery, transport & toll, education) into the
+local `billers` and `subscription_plans` tables. Each package is classified into a
+`ProductType` (`airtime | data | electricity | paytv | betting | education |
+transport`) by `utils/catalog-taxonomy.ts` (unit-tested in `catalog-taxonomy.test.ts`);
+that list must match the `subscription_plans.product_type` CHECK constraint. Scheduled nightly at **02:00** via `nitro.scheduledTasks`, and triggerable by
+an admin at `POST /api/admin/sync-catalog`.
+
+Plan and biller IDs are **deterministic UUID v5** (`utils/uuid-utils.ts`) derived from
+`coralpay:package:{billerSlug}:{packageSlug}`, so re-running the sync is idempotent
+and existing cart items and orders keep pointing at the same rows. A package with
+`amount === 0` is flagged `isVariableAmount` — the user supplies the price.
+
+Serving routes are DB-first (`/api/billers`, `/api/subscription-plans?biller=`), all
+going through `transformPlan()` in `utils/plan-helpers.ts`, which deliberately
+**omits `metadata`** so internal vendor config never reaches the client.
+
+Logos are attached server-side from `utils/biller-logos.ts`.
+
+`POST /api/customer-enquiry` is the DB-first customer lookup: it loads the plan from
+`subscription_plans`, honours `billers.skip_validation`, and calls CoralPay
+`customerLookup` (cached 10m). Authenticated.
+
+The old per-category routes (`/api/airtime`, `/api/data`, …) and the CoralPay
+biller/package/enquiry proxies were **retired** (PR #10), and `/api/coral-pay/` no
+longer exists. The two vendor transaction routes now live under `/api/admin/coral-pay/`
+(see Account & admin routes). Customers poll `GET /api/orders/:id`.
+
+---
+
+## 👤 Account & admin routes
+
+- `user/avatar` (POST/DELETE) — upload/remove via Cloudinary (`utils/cloudinary.ts`, `utils/avatar.ts`).
+- `user/change-password`, `user/delete-account` — Firebase Admin + `profiles` update.
+- `admin/users`, `admin/transactions` — paginated listings (`utils/pagination.ts`);
+  guarded by `admin-guard.ts`, no auth code in the handler.
+- `admin/coral-pay/process-payment` — direct CoralPay dispatch for manual
+  reconciliation. **No wallet debit, no order row** — never use it for customer
+  purchases. Rate-limited 5/min; every call emits structured audit logs
+  (`admin.coralpay.process_payment.request|result|error`, admin uid + reference, no PII).
+- `admin/coral-pay/payment-lookup` — CoralPay lookup by `paymentReference` (`ref_{orderId}`)
+  or `transactionId`, for reconciling PENDING_FULFILLMENT orders. 20/min, audit-logged.
+- `admin/virtual-account/query-one` — raw PalmPay lookup of any account number. 20/min, audit-logged.
+- `utils/invite-code.ts` — `generateInviteCode(fullName)`, called by `auth/signup`.
+- `virtual-account/update` follows the ownership rule (looks up `virtual_accounts.user_id`, 403 unless owner/admin).
+- `utils/cart-service.ts` — cart persistence used by `cart/*`.
+
+---
+
+## 🧪 Working on this codebase
+
+```bash
+pnpm dev            # Nuxt dev server
+pnpm lint           # eslint (antfu config, stylistic on)
+pnpm typecheck      # vue-tsc
+pnpm db:types       # regenerate types/supabase-schema.ts from the linked project
+```
+
+When adding a server route:
+
+1. Put the Zod schema in `shared/validations/` if the client validates the same shape;
+   otherwise co-locate it at the top of the handler.
+2. Authenticate with the session-or-Bearer pattern above; add the 403 ownership check
+   if the route takes a `userId`.
+3. Delegate real work to `server/utils/` — handlers stay thin.
+4. Return `apiResponse.*`; catch into `handleUtilityError`.
+5. Touching money? Write or extend a Postgres RPC. Never sequence reads and writes
+   in TypeScript to move a balance.
+6. Add a rate-limit entry in `nuxtApiShield.routes` for anything sensitive or costly.
+
+Debugging: Supabase logs for RPC failures; `orders.status` + `vendor_request` /
+`vendor_response` / `error_message` for fulfillment; PalmPay client logs are
+structured JSON keyed by `idempotencyKey`.
+
+---
+
+## 🔑 Environment
+
+Server-only: `SUPABASE_SERVICE_ROLE_KEY`, `FIREBASE_SERVICE_ACCOUNT_JSON` (parsed at
+config load), `CORALPAY_USERNAME`, `CORALPAY_PASSWORD`, `PALMPAY_APP_ID`,
+`PALMPAY_BASE_URL`, `PALMPAY_PRIVATE_KEY`, `PALMPAY_PUBLIC_KEY`, `EASEID_BASE_URL`,
+`PAYSTACK_SECRET_KEY`, `NUXT_SITE_URL` (CSRF), `CLOUDINARY_CLOUD_NAME`,
+`CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (avatars), optional `REDIS_URL`,
+`DATABASE_URL` (only read by the unused Drizzle client).
+
+Public: the `FIREBASE_*` web config, `SUPABASE_URL`, `SUPABASE_KEY` (anon).
+
+`NUXT_SITE_URL` must be set in production — without it CSRF falls back to trusting
+proxy headers. For ngrok tunnelling, point it at the tunnel URL.
+
+---
+
+## 🧱 Nuxt 4 conventions
+
+**Directories.** `app/` frontend (components, pages, layouts, composables, stores) ·
+`server/` Nitro · `shared/` Zod schemas, constants and types used by both sides.
+
+**Shared schemas (DRY).** One schema in `shared/`, used by the client via
+`schema.safeParse()` and re-validated on the server via
+`readValidatedBody(event, schema.parse)` / `getValidatedQuery`. Single source of truth.
+
+**Data fetching.** Components and composables use SSR-friendly `useFetch` /
+`useAsyncData` with unique keys and runtime transforms. Raw `$fetch` is for
+client-only action handlers (form submits, button triggers) and server-to-server calls.
+
+**Type safety.** Zero `any` in new code — infer from Zod with `z.infer<typeof schema>`.
+HTTP failures go through `createError()` with strict status codes.

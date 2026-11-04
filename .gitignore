@@ -27,9 +27,6 @@ logs
 docs/
 scripts/
 
-# CLAUDE INSTRUCTIONS
-CLAUDE.md
-
 # Supabase temp
 supabase/.temp/
 
