@@ -136,8 +136,9 @@ export async function releaseLock(key: string): Promise<void> {
 export const cacheKeys = {
   billerGroupById: (id: string | number) => `${PREFIX.BILLER_GROUP_ID}:${id}`,
   packagesBySlug: (slug: string) => `${PREFIX.PACKAGES_SLUG}:${slug}`,
-  customerLookup: (billerSlug: string, customerId: string | number) =>
-    `${PREFIX.CUSTOMER_LOOKUP}:${billerSlug}:${customerId}`,
+  // productName is part of the key: two plans of one biller can return different lookups
+  customerLookup: (billerSlug: string, customerId: string | number, productName = '') =>
+    `${PREFIX.CUSTOMER_LOOKUP}:${billerSlug}:${productName}:${customerId}`,
   billers: (queryStr: string) => `billers:${queryStr}`,
   subscriptionPlans: (queryStr: string) => `subscription-plans:${queryStr}`,
   cartValidation: (planId: string, targetIdentifier: string, amount?: number) =>

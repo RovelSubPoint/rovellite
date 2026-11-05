@@ -26,7 +26,7 @@ export default defineEventHandler(async (event) => {
     const adminSupabase = createAdminSupabaseClient()
     const { data: plan, error: planError } = await adminSupabase
       .from('subscription_plans')
-      .select('id, name, slug, price, is_active, metadata, biller_id, billers(name, slug, vendor_slug, skip_validation)')
+      .select('id, name, slug, price, is_active, metadata, biller_id, billers(name, slug, vendor_slug, skip_validation, is_active)')
       .eq('id', payload.subscriptionPlanId)
       .single()
 
@@ -45,7 +45,16 @@ export default defineEventHandler(async (event) => {
     }
 
     const metadata = (plan.metadata ?? {}) as PlanMetadata
-    const billerInfo = extractBillerInfo(plan.billers as any)
+    const billerInfo = extractBillerInfo(plan.billers)
+
+    // Don't spend a vendor call (or return account details) for a biller we no longer sell
+    if (billerInfo?.is_active === false) {
+      throw createError({
+        statusCode: 400,
+        message: 'This biller is currently unavailable',
+      })
+    }
+
     const vendorSlug = billerInfo?.vendor_slug || metadata.coralpay?.billerSlug || billerInfo?.slug
 
     if (!vendorSlug) {
@@ -67,6 +76,7 @@ export default defineEventHandler(async (event) => {
 
     // Short-circuit: if biller has skip_validation = true, bypass CoralPay API call
     if (billerInfo?.skip_validation === true) {
+      console.warn(JSON.stringify({ event: 'customer_enquiry', planId: plan.id, skipped: true }))
       const customerIdStr = String(payload.customerId)
       return apiResponse.success(
         {
@@ -100,6 +110,14 @@ export default defineEventHandler(async (event) => {
       productName,
     })
 
+    // Plan id and response code only — never the customer payload (it holds PII)
+    console.warn(JSON.stringify({
+      event: 'customer_enquiry',
+      planId: plan.id,
+      responseCode: lookupResult.responseCode,
+      skipped: false,
+    }))
+
     if (lookupResult.error === true) {
       return apiResponse.error(
         lookupResult.message || 'Customer lookup failed',
@@ -113,7 +131,7 @@ export default defineEventHandler(async (event) => {
       lookupResult.message || 'Customer lookup successful',
     )
   }
-  catch (error: any) {
+  catch (error) {
     return handleUtilityError(error, 'Failed to perform customer lookup')
   }
 })
