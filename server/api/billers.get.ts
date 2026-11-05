@@ -1,23 +1,20 @@
+import type { ProductType } from '#server/utils/catalog-taxonomy'
 import type { ClientBiller } from '#shared/types/client-biller'
 import { createError, defineEventHandler, getQuery } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { resolveBillerLogo } from '#server/utils/biller-logos'
-import { resolveCategory } from '#server/utils/catalog-taxonomy'
+import { isValidProductType, resolveCategory } from '#server/utils/catalog-taxonomy'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { CACHE_TTL, cacheKeys, getOrSet } from '#server/utils/redis-cache'
 
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
+// Public route: always serves the active sell list. There is deliberately no
+// `is_active` parameter, so inactive billers are never listable.
 const billersQuerySchema = z.object({
-  category: z.string().trim().optional(),
-  is_active: z.preprocess(
-    val => val === 'true' || val === true ? true : val === 'false' || val === false ? false : undefined,
-    z.boolean().optional(),
-  ),
+  category: z.string().trim().max(64).optional(),
 })
-
-type BillersQuery = z.infer<typeof billersQuerySchema>
 
 export type { ClientBiller }
 
@@ -28,17 +25,20 @@ const TELCO_SORT_ORDER: Record<string, number> = {
   '9MOBILE': 4,
 }
 
+/**
+ * Lists active billers. `categoryLower` is the canonical category from
+ * `resolveCategory`, already checked against VALID_PRODUCT_TYPES;
+ * undefined lists every active biller.
+ */
 async function fetchBillers(
   adminSupabase: ReturnType<typeof createAdminSupabaseClient>,
-  query: BillersQuery,
+  categoryLower: ProductType | undefined,
 ): Promise<ClientBiller[]> {
-  const activeFilter = query.is_active ?? true
-
-  if (!query.category) {
+  if (!categoryLower) {
     const { data: billers, error } = await adminSupabase
       .from('billers')
       .select('id, name, slug, category, skip_validation')
-      .eq('is_active', activeFilter)
+      .eq('is_active', true)
       .order('name', { ascending: true })
 
     if (error) {
@@ -56,14 +56,12 @@ async function fetchBillers(
     }))
   }
 
-  const categoryLower = resolveCategory(query.category)
-
   if (categoryLower === 'airtime' || categoryLower === 'data') {
     // Active billers that have at least one active plan with product_type matching requested category
     const { data: planRows, error: planError } = await adminSupabase
       .from('subscription_plans')
       .select('biller_id')
-      .eq('is_active', activeFilter)
+      .eq('is_active', true)
       .eq('product_type', categoryLower)
 
     if (planError) {
@@ -80,7 +78,7 @@ async function fetchBillers(
     const { data: billers, error: billerError } = await adminSupabase
       .from('billers')
       .select('id, name, slug, skip_validation')
-      .eq('is_active', activeFilter)
+      .eq('is_active', true)
       .in('id', billerIds)
 
     if (billerError) {
@@ -111,8 +109,8 @@ async function fetchBillers(
   const { data: billers, error } = await adminSupabase
     .from('billers')
     .select('id, name, slug, category, skip_validation')
-    .eq('is_active', activeFilter)
-    .ilike('category', categoryLower)
+    .eq('is_active', true)
+    .eq('category', categoryLower)
     .order('name', { ascending: true })
 
   if (error) {
@@ -135,15 +133,22 @@ export default defineEventHandler(async (event) => {
     const rawQuery = getQuery(event)
     const query = billersQuerySchema.parse(rawQuery)
 
-    const cacheKey = cacheKeys.billers(
-      `cat=${query.category || 'all'}:active=${query.is_active ?? true}`,
-    )
+    let category: ProductType | undefined
+    if (query.category) {
+      const resolved = resolveCategory(query.category)
+      // Unknown category: empty list, and never cached, so arbitrary values
+      // can't create unbounded cache keys
+      if (!isValidProductType(resolved)) {
+        return apiResponse.success([], 'Billers retrieved successfully')
+      }
+      category = resolved
+    }
 
     const billers = await getOrSet<ClientBiller[]>(
-      cacheKey,
+      cacheKeys.billers(`cat=${category ?? 'all'}:active=true`),
       async () => {
         const adminSupabase = createAdminSupabaseClient()
-        return await fetchBillers(adminSupabase, query)
+        return await fetchBillers(adminSupabase, category)
       },
       CACHE_TTL.BILLERS,
     )

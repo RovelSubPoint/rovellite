@@ -2,17 +2,20 @@ import type { SubscriptionPlanResponse, SubscriptionPlanRow } from '#server/util
 import { createError, defineEventHandler, getQuery } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
-import { VALID_PRODUCT_TYPES } from '#server/utils/catalog-taxonomy'
+import { SAFE_SLUG_PATTERN, VALID_PRODUCT_TYPES } from '#server/utils/catalog-taxonomy'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { transformPlan } from '#server/utils/plan-helpers'
 import { CACHE_TTL, cacheKeys, getOrSet } from '#server/utils/redis-cache'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
 const subscriptionPlansQuerySchema = z.object({
+  // Public slug (e.g. MTN) or biller UUID. The pattern blocks PostgREST filter
+  // injection in the `.or()` below and keeps cache keys bounded.
   biller: z
     .string({ error: 'biller query parameter is required' })
     .trim()
-    .min(1, { error: 'biller query parameter is required' }),
+    .min(1, { error: 'biller query parameter is required' })
+    .regex(SAFE_SLUG_PATTERN, { error: 'biller must be a biller slug or id' }),
   // Single source of truth — must stay in step with the product_type CHECK constraint
   productType: z.enum(VALID_PRODUCT_TYPES).optional(),
   service_provider: z.enum(['CORALPAY', 'SOCHITEL']).optional(),
