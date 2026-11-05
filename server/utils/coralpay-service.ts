@@ -25,6 +25,21 @@ import {
 } from '#shared/validations/coralpay.schema'
 import { CACHE_TTL, cacheKeys, getOrSet } from './redis-cache'
 
+// Errors
+
+/**
+ * Thrown by `processPayment` when the request may have reached CoralPay but no
+ * usable response came back (timeout, dropped connection, HTTP error).
+ * The vendor may still settle the payment, so callers must poll
+ * `paymentLookup` and never refund on this error.
+ */
+export class CoralPayOutcomeUnknownError extends Error {
+  constructor(readonly paymentReference: string, options?: { cause?: unknown }) {
+    super(`CoralPay outcome unknown for payment ${paymentReference}`, options)
+    this.name = 'CoralPayOutcomeUnknownError'
+  }
+}
+
 // Configuration
 
 function getCoralPayConfig() {
@@ -159,19 +174,27 @@ export async function customerLookup(
 /**
  * Submit a payment to CoralPay.
  * NOT cached — every call is a financial transaction.
+ *
+ * Failures before the request is sent (invalid payload, missing credentials)
+ * throw as-is. Any failure after that throws `CoralPayOutcomeUnknownError`,
+ * because the vendor may already have processed the payment.
  */
 export async function processPayment(
   payload: CoralPayProcessPaymentPayload,
 ): Promise<CoralPayBaseResponse<CoralPayTransactionData>> {
-  // Validate payload
+  // Validate payload and credentials before anything is sent
   const validated = coralPayProcessPaymentPayloadSchema.parse(payload)
+  getCoralPayConfig()
 
-  const response = await coralPayFetch<CoralPayTransactionData>(
-    '/transactions/process-payment',
-    { method: 'POST', body: validated, timeout: 30000 },
-  )
-
-  return response
+  try {
+    return await coralPayFetch<CoralPayTransactionData>(
+      '/transactions/process-payment',
+      { method: 'POST', body: validated, timeout: 30000 },
+    )
+  }
+  catch (error) {
+    throw new CoralPayOutcomeUnknownError(validated.paymentReference, { cause: error })
+  }
 }
 
 // Payment Lookup
@@ -227,11 +250,12 @@ export function interpretResponse(response: CoralPayBaseResponse<CoralPayTransac
     return { action: 'FAIL', code, message: customerMessage || response.message, customerMessage, transactionId, token }
   }
 
-  // Unknown code — treat as failure
+  // Unknown or missing code — the outcome is not known, so keep polling.
+  // Refunding here could pay the customer twice if the vendor settles later.
   return {
-    action: 'FAIL',
+    action: 'POLL',
     code,
-    message: customerMessage || response.message || `Unknown response code: ${code}`,
+    message: response.message || `Unknown response code: ${code || '(none)'}`,
     customerMessage,
     transactionId,
     token,

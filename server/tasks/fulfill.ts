@@ -1,7 +1,12 @@
 import type { Json } from '~~/types/supabase-schema'
 import type { createAdminSupabaseClient } from '#server/utils/supabase'
 import { z } from 'zod'
-import { interpretResponse, paymentLookup, processPayment } from '#server/utils/coralpay-service'
+import {
+  CoralPayOutcomeUnknownError,
+  interpretResponse,
+  paymentLookup,
+  processPayment,
+} from '#server/utils/coralpay-service'
 
 // Schema & Types
 export const fulfillmentPayloadSchema = z.object({
@@ -26,6 +31,29 @@ interface CoralPayPlanMetadata {
 /** Delays in milliseconds for polling pending transactions (09/68) */
 const POLL_DELAYS_MS = [10_000, 20_000, 40_000, 80_000] as const
 const MAX_POLL_ATTEMPTS = POLL_DELAYS_MS.length
+
+/**
+ * The only payment-lookup code that proves the transaction failed.
+ * During a lookup, 25 means "record not found (yet)" and 96 means the lookup
+ * itself errored — neither proves the payment failed, so polling continues.
+ */
+const DEFINITE_LOOKUP_FAILURE_CODE = '06'
+
+const PENDING_RECONCILIATION_MESSAGE = 'Vendor outcome unknown; awaiting reconciliation'
+
+/** A definite vendor rejection — the only error that may trigger a refund. */
+class VendorRejectedError extends Error {
+  constructor(message: string, readonly code: string) {
+    super(message)
+    this.name = 'VendorRejectedError'
+  }
+}
+
+/** Reads a string field from vendor JSON without casting to `any`. */
+function readString(data: Record<string, Json>, key: string): string | null {
+  const value = data[key]
+  return typeof value === 'string' && value.length > 0 ? value : null
+}
 
 // Shared DB Helper
 
@@ -57,6 +85,46 @@ async function markOrderCompleted(
     console.error('[fulfillment] Failed to update order to COMPLETED:', updateError.message)
     throw updateError
   }
+}
+
+/**
+ * Polls CoralPay payment-lookup with exponential backoff until the payment settles.
+ * - Returns the vendor data on success.
+ * - Throws `VendorRejectedError` only on a definite failure (06).
+ * - Returns null when polling is exhausted — the caller must leave the order
+ *   PENDING_FULFILLMENT for manual reconciliation. Never auto-reverse.
+ * Any other error (network, timeout, lookup system error) is transient: keep polling.
+ */
+async function pollUntilSettled(orderId: string): Promise<Record<string, Json> | null> {
+  for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
+    const delay = POLL_DELAYS_MS[attempt]!
+    await new Promise(resolve => setTimeout(resolve, delay))
+
+    try {
+      const lookupResponse = await paymentLookup({ paymentReference: `ref_${orderId}` })
+      const lookup = interpretResponse(lookupResponse)
+
+      if (lookup.action === 'COMPLETE') {
+        return lookupResponse.responseData as Record<string, Json>
+      }
+
+      if (lookup.action === 'FAIL' && lookup.code === DEFINITE_LOOKUP_FAILURE_CODE) {
+        throw new VendorRejectedError(
+          lookup.customerMessage || lookup.message || `Transaction failed with code: ${lookup.code}`,
+          lookup.code,
+        )
+      }
+      // POLL, or a non-definite failure code → try again
+    }
+    catch (pollError) {
+      if (pollError instanceof VendorRejectedError) {
+        throw pollError
+      }
+      console.warn(`[fulfillment] Poll attempt ${attempt + 1} for order ${orderId} failed transiently:`, pollError instanceof Error ? pollError.message : pollError)
+    }
+  }
+
+  return null
 }
 
 // Provider Handlers
@@ -123,7 +191,19 @@ async function fulfillCoralPay(
     .eq('id', orderId)
 
   // Dispatch to CoralPay
-  const cpResponse = await processPayment(paymentPayload)
+  let cpResponse: Awaited<ReturnType<typeof processPayment>>
+  try {
+    cpResponse = await processPayment(paymentPayload)
+  }
+  catch (error) {
+    if (error instanceof CoralPayOutcomeUnknownError) {
+      // The request may have reached CoralPay — find out instead of refunding
+      console.warn(`[fulfillment] Outcome unknown for order ${orderId}; polling payment-lookup.`)
+      return pollUntilSettled(orderId)
+    }
+    throw error
+  }
+
   const interpretation = interpretResponse(cpResponse)
 
   if (interpretation.action === 'COMPLETE') {
@@ -131,49 +211,16 @@ async function fulfillCoralPay(
   }
 
   if (interpretation.action === 'POLL') {
-    // Exponential Backoff Polling for 09/68
-    for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
-      const delay = POLL_DELAYS_MS[attempt]!
-      await new Promise(resolve => setTimeout(resolve, delay))
-
-      try {
-        const lookupResponse = await paymentLookup({
-          paymentReference: `ref_${orderId}`,
-        })
-
-        const lookupInterpretation = interpretResponse(lookupResponse)
-
-        if (lookupInterpretation.action === 'COMPLETE') {
-          return lookupResponse.responseData as Record<string, Json>
-        }
-
-        if (lookupInterpretation.action === 'FAIL') {
-          throw new Error(
-            lookupInterpretation.customerMessage
-            || lookupInterpretation.message
-            || `Transaction failed with code: ${lookupInterpretation.code}`,
-          )
-        }
-        // action === 'POLL' → continue to next attempt
-      }
-      catch (pollError: any) {
-        // Re-throw only on business-logic failures, swallow transient network errors
-        if (pollError.message && !pollError.message.includes('fetch') && !pollError.message.includes('timeout')) {
-          throw pollError
-        }
-      }
-    }
-
-    // Polling exhausted — DO NOT AUTO-REVERSE.
-    // Leave as PENDING_FULFILLMENT for manual reconciliation.
-    return null
+    // 09/68 pending, or an unknown code
+    return pollUntilSettled(orderId)
   }
 
-  // action === 'FAIL' (codes: 06, 25, 96)
-  throw new Error(
+  // action === 'FAIL' (codes: 06, 25, 96 on the payment itself)
+  throw new VendorRejectedError(
     interpretation.customerMessage
     || interpretation.message
     || `Vendor rejected with code: ${interpretation.code}`,
+    interpretation.code,
   )
 }
 
@@ -197,9 +244,11 @@ async function fulfillSochitel(
  * to the appropriate third-party vendor API (CoralPay / Sochitel).
  *
  * On success → marks order COMPLETED with vendor response.
- * On pending (09/68) → polls with exponential backoff. If still pending,
- *   leaves order as PENDING_FULFILLMENT (NEVER auto-reverses).
- * On failure (06/25/96) → rolls back: marks order FAILED, refunds wallet, logs CREDIT transaction.
+ * On pending (09/68), an unknown code, or an unknown outcome (timeout / network /
+ *   HTTP error after dispatch) → polls with exponential backoff. If still unsettled,
+ *   leaves order as PENDING_FULFILLMENT with a reconciliation flag (NEVER auto-reverses).
+ * On a definite failure (06/25/96 on the payment, 06 on lookup) → rolls back:
+ *   marks order FAILED, refunds wallet, logs CREDIT transaction.
  */
 export async function fulfillOrder(
   supabase: ReturnType<typeof createAdminSupabaseClient>,
@@ -233,27 +282,30 @@ export async function fulfillOrder(
       throw new Error(`Unknown service provider: ${serviceProvider}`)
     }
 
-    // null = polling exhausted → leave as PENDING_FULFILLMENT
+    // null = outcome still unknown after polling → leave as PENDING_FULFILLMENT.
+    // Flag it so admins can reconcile via /api/admin/coral-pay/payment-lookup.
     if (vendorResponse === null) {
       console.warn(`[fulfillment] Polling exhausted for order ${orderId}. Left as PENDING_FULFILLMENT.`)
+      const { error: flagError } = await supabase
+        .from('orders')
+        .update({ error_message: PENDING_RECONCILIATION_MESSAGE, updated_at: new Date().toISOString() })
+        .eq('id', orderId)
+      if (flagError) {
+        console.error('[fulfillment] Failed to flag order for reconciliation:', { orderId, error: flagError.message })
+      }
       return
     }
 
-    const vendorTxId = (vendorResponse as any)?.transactionId ?? null
-    const fulfillmentToken = (vendorResponse as any)?.token ?? (vendorResponse as any)?.rechargeToken ?? null
-
     await markOrderCompleted(supabase, orderId, vendorResponse, {
-      vendor_tx_id: vendorTxId,
-      fulfillment_token: fulfillmentToken,
+      vendor_tx_id: readString(vendorResponse, 'transactionId'),
+      fulfillment_token: readString(vendorResponse, 'token') ?? readString(vendorResponse, 'rechargeToken'),
     })
   }
-  catch (error: any) {
-    console.error('[fulfillment] Vendor fulfillment failed:', {
-      orderId,
-      error: error.message,
-    })
+  catch (error) {
+    const message = error instanceof Error ? error.message : String(error)
+    console.error('[fulfillment] Vendor fulfillment failed:', { orderId, error: message })
 
-    await rollbackOrder(supabase, orderId, userId, amount, error.message)
+    await rollbackOrder(supabase, orderId, userId, amount, message)
   }
 }
 
@@ -286,7 +338,7 @@ async function rollbackOrder(
       return
     }
 
-    const result = data as any
+    const result = data as { error?: string } | null
     if (result?.error) {
       console.error('[fulfillment/rollback] Rollback returned error:', result.error)
       return
@@ -294,7 +346,7 @@ async function rollbackOrder(
 
     console.warn('[fulfillment/rollback] Rollback completed successfully for order:', orderId)
   }
-  catch (error: any) {
-    console.error('[fulfillment/rollback] Unexpected error during rollback:', error.message || error)
+  catch (error) {
+    console.error('[fulfillment/rollback] Unexpected error during rollback:', error instanceof Error ? error.message : error)
   }
 }
