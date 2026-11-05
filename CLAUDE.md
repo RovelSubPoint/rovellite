@@ -9,6 +9,8 @@ Money flow in one line:
 checkout → background task fulfills the order with CoralPay → refund on failure.**
 
 ---
+## What you are not allowed to do!
+→ do not open/use or view .env file secret keys
 
 ## 🧭 Layout
 
@@ -37,8 +39,8 @@ talks to Supabase with the service-role key.
 **Two accepted credentials, checked in this order by every protected route:**
 
 ```ts
-const userId = event.context.user?.uid                    // 1. session cookie
-  || (await verifyAuthToken(event)).decodedToken.uid      // 2. Bearer ID token
+const userId = event.context.user?.uid // 1. session cookie
+  || (await verifyAuthToken(event)).decodedToken.uid // 2. Bearer ID token
 ```
 
 1. **Session cookie** — `__session`, httpOnly, `sameSite: lax`, 14-day sliding window.
@@ -92,9 +94,9 @@ Webhook signatures: PalmPay uses RSA-SHA1 over an MD5 digest of sorted params
 Every route returns the envelope from `server/utils/api-response.ts` — never a bare object:
 
 ```ts
-apiResponse.success(data, message)          // { success: true, data, message, timestamp }
+apiResponse.success(data, message) // { success: true, data, message, timestamp }
 apiResponse.error(message, statusCode, code)// { success: false, message, statusCode, error, timestamp }
-apiResponse.validationError(errors)         // adds errors[]: { field, message, code }
+apiResponse.validationError(errors) // adds errors[]: { field, message, code }
 ```
 
 Catch blocks delegate to `handleUtilityError(error, fallbackMessage)`, which maps
