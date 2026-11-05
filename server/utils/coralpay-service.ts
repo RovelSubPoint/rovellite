@@ -112,7 +112,7 @@ export async function getBillersByGroupId(id: number | string): Promise<CoralPay
   return getOrSet(
     cacheKeys.billerGroupById(id),
     async () => {
-      const response = await coralPayFetch<CoralPayBiller[]>(`/billers/group/${id}`)
+      const response = await coralPayFetch<CoralPayBiller[]>(`/billers/group/${encodeURIComponent(id)}`)
 
       if (response.error === true) {
         throw createError({ statusCode: 502, message: response.message || 'Failed to fetch biller group' })
@@ -134,7 +134,13 @@ export async function getPackagesByBillerSlug(slug: string): Promise<CoralPayPac
   return getOrSet(
     cacheKeys.packagesBySlug(slug),
     async () => {
-      const response = await coralPayFetch<CoralPayPackage[]>(`/packages/biller/slug/${slug}`)
+      const response = await coralPayFetch<CoralPayPackage[]>(`/packages/biller/slug/${encodeURIComponent(slug)}`)
+
+      // Throw (never cache) a vendor error, so the sync sees a failure rather than "no packages"
+      if (response.error === true) {
+        throw createError({ statusCode: 502, message: response.message || 'Failed to fetch packages' })
+      }
+
       return response.responseData
     },
     CACHE_TTL.PACKAGES,

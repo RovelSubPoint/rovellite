@@ -17,6 +17,13 @@ export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
   'transport',
 ] as const
 
+/**
+ * Shape every biller slug and vendor slug must have before it is used in a
+ * PostgREST filter string, a cache key or a vendor URL path. Blocks filter
+ * injection (`,` `(` `)` `.`) and unbounded keys.
+ */
+export const SAFE_SLUG_PATTERN = /^[\w-]{1,64}$/
+
 // Extracted to module level — visible, testable, easy to extend
 const AIRTIME_KEYWORDS = ['airtime', 'prepaid', 'topup', 'recharge'] as const
 
