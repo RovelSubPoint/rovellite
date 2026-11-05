@@ -4,6 +4,7 @@ import { z } from 'zod'
 import {
   classifyProductType,
   getCatalogItemByVendorSlug,
+  isKeywordAirtime,
   SAFE_SLUG_PATTERN,
   selectPrimaryAirtimePlan,
 } from '#server/utils/catalog-taxonomy'
@@ -113,6 +114,10 @@ async function syncBillerPlans(
       record(`Cannot classify package "${packageSlug}" of "${ctx.label}": ${errorMessage(error)}`)
       complete = false
       continue
+    }
+
+    if (ctx.kind === 'telco' && isKeywordAirtime(pkg)) {
+      console.warn(`[sync-coralpay] Fixed-price package "${packageSlug}" (${amount}) of "${ctx.label}" classified as airtime by keyword; check it is not a data bundle`)
     }
 
     // Plan ID is strictly derived from the vendor slug namespace — never change this
