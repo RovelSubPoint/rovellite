@@ -232,7 +232,7 @@ async function handleCartCheckout(
     return result
   }
 
-  const checkoutResult = result.data as { orders: any[], validated_total: number }
+  const checkoutResult = result.data as { orders: any[], validated_total: number, already_processed: boolean }
   const orders = checkoutResult.orders
 
   // Dispatch background fulfillments ONLY now that checkout debit has fully succeeded.
@@ -274,8 +274,13 @@ async function handleCartCheckout(
     }
   }
 
-  // Return 202 Accepted with all order IDs
-  event.node.res.statusCode = 202
+  // A full replay of an earlier cart: nothing was charged or dispatched now.
+  // 200 + alreadyProcessed, matching the subscription replay contract.
+  // (A changed cart under a used key never gets here — the service returns 409.)
+  const replayed = checkoutResult.already_processed
+
+  // Return 202 Accepted with all order IDs (200 for a replay)
+  event.node.res.statusCode = replayed ? 200 : 202
 
   return apiResponse.success(
     {
@@ -289,7 +294,10 @@ async function handleCartCheckout(
       })),
       totalAmount: checkoutResult.validated_total,
       itemCount: cartItems.length,
+      alreadyProcessed: replayed,
     },
-    'Checkout accepted. Fulfillment in progress.',
+    replayed
+      ? 'Cart was already processed (idempotency). No new charge was made.'
+      : 'Checkout accepted. Fulfillment in progress.',
   )
 }

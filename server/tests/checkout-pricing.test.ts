@@ -81,6 +81,12 @@ class Query {
     return this
   }
 
+  like(col: string, pattern: string) {
+    const prefix = pattern.replace(/%$/, '')
+    this.filters.push(r => String(r[col]).startsWith(prefix))
+    return this
+  }
+
   in(col: string, vals: unknown[]) {
     this.filters.push(r => vals.includes(r[col]))
     return this
@@ -159,7 +165,7 @@ const ok = (data: Record<string, unknown> = {}) => ({ error: false, status: 'ok'
 
 // ── App under test ─────────────────────────────────────────────────────────
 const { createApp, toWebHandler } = await import('h3')
-const { debitRovelsubUserWallet } = await import('#server/utils/wallet')
+const { debitRovelsubUserWallet, mapDebitRpcError } = await import('#server/utils/wallet')
 const { resolveCheckoutAmount } = await import('#server/utils/checkout-pricing')
 const app = createApp()
 app.use((event: any) => {
@@ -392,6 +398,67 @@ describe('pOST /api/checkout — cart', () => {
     await Promise.all(r.json.data.orders.map((o: any) => settled(o.orderId)))
     assert.deepEqual(db.orders.map(o => o.amount).sort(), [200, 3500])
     assert.deepEqual(vendor.payBodies.map(b => b.amount).sort(), [200, 3500])
+  })
+  it('identical cart replay → 200 alreadyProcessed, original amounts, no new charge', async () => {
+    vendor.pay.push(ok(), ok())
+    const k = key()
+    const cart = { idempotencyKey: k, cartItems: [item(FIXED_PLAN, 3500), item(AIRTIME_PLAN, 200)], totalAmount: 3700 }
+    const first = await post('/api/checkout', cart)
+    await Promise.all(first.json.data.orders.map((o: any) => settled(o.orderId)))
+    const again = await post('/api/checkout', cart)
+    assert.equal(again.http, 200)
+    assert.equal(again.json.data.alreadyProcessed, true)
+    assert.match(again.json.message, /No new charge/)
+    assert.equal(balance(), 10_000 - 3700)
+    assert.equal(db.orders.length, 2)
+    assert.equal(vendor.payBodies.length, 2)
+  })
+
+  it('same key, changed cart amount → 409, nothing processed', async () => {
+    vendor.pay.push(ok())
+    const k = key()
+    const first = await post('/api/checkout', { idempotencyKey: k, cartItems: [item(AIRTIME_PLAN, 200)], totalAmount: 200 })
+    await settled(first.json.data.orders[0].orderId)
+    const rpcCalls = db.rpcCalls.length
+    const r = await post('/api/checkout', { idempotencyKey: k, cartItems: [item(AIRTIME_PLAN, 900)], totalAmount: 900 })
+    assert.equal(r.status, 409)
+    assert.equal(r.json.error, 'IDEMPOTENCY_CONFLICT')
+    assert.match(r.json.message, /changed cart was not processed/)
+    assert.equal(db.rpcCalls.length, rpcCalls)
+    assert.equal(balance(), 9800)
+  })
+
+  it('same key, extra item → 409 (would otherwise debit the new item under the old key)', async () => {
+    vendor.pay.push(ok())
+    const k = key()
+    const first = await post('/api/checkout', { idempotencyKey: k, cartItems: [item(AIRTIME_PLAN, 200)], totalAmount: 200 })
+    await settled(first.json.data.orders[0].orderId)
+    const r = await post('/api/checkout', { idempotencyKey: k, cartItems: [item(AIRTIME_PLAN, 200), item(FIXED_PLAN, 3500)], totalAmount: 3700 })
+    assert.equal(r.status, 409)
+    assert.equal(db.orders.length, 1)
+    assert.equal(balance(), 9800)
+  })
+})
+
+describe('mapDebitRpcError (RPC guards from migration 0005)', () => {
+  it('maps the RPC pricing and idempotency errors to 400 / 409', () => {
+    const cases: [string, number, string][] = [
+      ['Amount 100.00 does not match the plan price 3500.00', 400, 'INVALID_AMOUNT'],
+      ['Amount is required for a variable-price plan', 400, 'INVALID_AMOUNT'],
+      ['Amount is below the minimum of 50.00 NGN', 400, 'INVALID_AMOUNT'],
+      ['Idempotency key was already used for a different checkout', 409, 'IDEMPOTENCY_CONFLICT'],
+    ]
+    for (const [msg, status, code] of cases) {
+      const r = mapDebitRpcError(msg) as any
+      assert.equal(r.statusCode, status, msg)
+      assert.equal(r.error, code, msg)
+    }
+  })
+  it('keeps the existing mappings', () => {
+    assert.equal((mapDebitRpcError('Insufficient wallet balance') as any).statusCode, 400)
+    assert.equal((mapDebitRpcError('Wallet not found for user') as any).statusCode, 404)
+    assert.equal((mapDebitRpcError('Subscription plan is not active') as any).statusCode, 400)
+    assert.equal((mapDebitRpcError('something else') as any).statusCode, 500)
   })
 })
 

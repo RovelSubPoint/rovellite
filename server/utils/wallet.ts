@@ -77,6 +77,18 @@ export async function createRovelsubUserWallet(supabase: SupabaseClient<Database
 
 // Map RPC errors to standard user-facing API responses (prevents drift)
 export function mapDebitRpcError(message: string, fallbackMessage = 'Failed to process subscription checkout') {
+  // Pricing / idempotency guards inside the RPC (migration 0005). The API checks
+  // the same rules first, so reaching these means a caller bypassed that check.
+  if (message.includes('Idempotency key was already used')) {
+    return apiResponse.error(
+      'This idempotency key was already used for a different checkout. Use a new key for a new purchase.',
+      409,
+      'IDEMPOTENCY_CONFLICT',
+    )
+  }
+  if (message.includes('does not match the plan price') || message.includes('Amount is required') || message.includes('below the minimum')) {
+    return apiResponse.error(message, 400, 'INVALID_AMOUNT')
+  }
   if (message.includes('Insufficient balance') || message.includes('Insufficient wallet balance')) {
     return apiResponse.error('Insufficient wallet balance for this subscription', 400)
   }
@@ -307,6 +319,40 @@ export async function debitRovelsubCartCheckout(
       )
     }
 
+    // Idempotency: if this master key was used before, the cart must be the
+    // same cart (same items, targets and amounts). Checked BEFORE the RPC —
+    // per-item keys embed the product id, so a changed cart would otherwise
+    // debit its new items under the old key.
+    const { data: priorOrders, error: priorError } = await supabase
+      .from('orders')
+      .select('user_id, plan_id, idempotency_key, target_identifier, amount')
+      .like('idempotency_key', `${validatedKey}-%`)
+
+    if (priorError) {
+      return apiResponse.error('Failed to verify the cart idempotency key', 500)
+    }
+
+    if (priorOrders && priorOrders.length > 0) {
+      const byKey = new Map(priorOrders.map(o => [o.idempotency_key, o]))
+      const sameCart = priorOrders.length === validatedItems.length
+        && validatedItems.every((item) => {
+          const prior = byKey.get(item.idempotency_key)
+          return prior
+            && prior.user_id === validatedUserId
+            && prior.plan_id === item.plan_id
+            && prior.target_identifier === item.target
+            && toKobo(Number(prior.amount)) === toKobo(item.amount)
+        })
+
+      if (!sameCart) {
+        return apiResponse.error(
+          'This idempotency key was already used for a different cart. The changed cart was not processed; use a new key for a new purchase.',
+          409,
+          'IDEMPOTENCY_CONFLICT',
+        )
+      }
+    }
+
     const { data, error: rpcError } = await supabase.rpc(
       'process_cart_checkout',
       {
@@ -332,9 +378,12 @@ export async function debitRovelsubCartCheckout(
       }
     }
 
+    const orders = orderResult.orders ?? []
+    const alreadyProcessed = orders.length > 0 && orders.every(o => o.already_processed)
+
     return apiResponse.success(
-      { ...orderResult, validated_total: validatedTotalKobo / 100 },
-      'Wallet debited successfully',
+      { ...orderResult, validated_total: validatedTotalKobo / 100, already_processed: alreadyProcessed },
+      alreadyProcessed ? 'Cart was already processed (idempotency)' : 'Wallet debited successfully',
     )
   }
   catch (error) {
