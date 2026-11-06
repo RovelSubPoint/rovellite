@@ -188,6 +188,19 @@ replay can't bypass it. A replayed key returns the existing order with
 (user, plan, target, amount); otherwise **409 `IDEMPOTENCY_CONFLICT`**. Nothing
 rewrites an existing order's amount.
 
+**Duplicate-purchase guard.** A *new* key for the same user + plan + target while an
+order from the last 10 minutes (`DUPLICATE_PENDING_WINDOW_MINUTES`) is still
+`PENDING_FULFILLMENT` is a **409 `DUPLICATE_PENDING_ORDER`** — a fresh-key retry
+during an unknown vendor outcome could otherwise pay twice. The client sends
+`confirmDuplicate: true` for a deliberate repeat purchase. The check runs in the API
+before the RPC (not under the wallet lock), so two simultaneous fresh-key requests
+can still both pass.
+
+**Pricing lookup failures.** A failed plan-pricing query is logged
+(`checkout.plan_pricing_query_failed`) with the original error. Network, timeout and
+connection errors return **503 "Nothing was charged; please try again"**; other
+failures return 500.
+
 `POST /api/cart/validate` prices a plan with the same `resolveCheckoutAmount()` rule (cached 20 min, `expiresAt`
 always computed fresh so a cached entry can't hand back a stale expiry).
 
@@ -221,6 +234,10 @@ exhausted, an unknown/empty response code, and any failure after
 `process-payment` was dispatched (`CoralPayOutcomeUnknownError`). Only errors
 before dispatch (bad payload, missing credentials) and a definite rejection
 (`VendorRejectedError`) reach rollback.
+
+Every vendor interaction (payment reply, each lookup, or the transport error) is
+recorded in `orders.vendor_response` (`stage`, `attempt`, `responseCode`, `error`), so a
+pending order shows what CoralPay last said.
 
 While polling, only lookup code `06` is a definite failure: `25` means the
 record is not found *yet* and `96` means the lookup itself errored, so both keep

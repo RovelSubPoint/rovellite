@@ -21,7 +21,7 @@ const realSetTimeout = globalThis.setTimeout
 g.setTimeout = (fn: () => void, ms?: number) => realSetTimeout(fn, (ms ?? 0) >= 10_000 ? 0 : ms)
 
 // ── In-memory Supabase fake ────────────────────────────────────────────────
-interface Order { id: string, user_id: string, plan_id: string, idempotency_key: string, target_identifier: string, amount: number, status: string, error_message: string | null, vendor_request?: unknown }
+interface Order { id: string, user_id: string, plan_id: string, idempotency_key: string, target_identifier: string, amount: number, status: string, error_message: string | null, created_at: string, vendor_request?: unknown, vendor_response?: any }
 interface Db {
   wallets: Map<string, number>
   plans: Map<string, { id: string, name: string, price: number, is_active: boolean, metadata: unknown, service_provider: string }>
@@ -30,6 +30,8 @@ interface Db {
   rpcCalls: { name: string, args: Record<string, any> }[]
   /** Simulate a misbehaving RPC that records a different amount */
   rpcAmountOverride?: number
+  /** Simulate the plan pricing query failing (e.g. network) */
+  planQueryError?: { message: string, code?: string }
 }
 let db: Db
 
@@ -64,7 +66,7 @@ function debitOne(userId: string, planId: string, key: string, target: string, p
   if (balance < amount)
     throw new Error('Insufficient balance')
   db.wallets.set(userId, balance - amount)
-  const order: Order = { id: `order-${++seq}`, user_id: userId, plan_id: planId, idempotency_key: key, target_identifier: target, amount, status: 'PENDING_FULFILLMENT', error_message: null }
+  const order: Order = { id: `order-${++seq}`, user_id: userId, plan_id: planId, idempotency_key: key, target_identifier: target, amount, status: 'PENDING_FULFILLMENT', error_message: null, created_at: new Date().toISOString() }
   db.orders.push(order)
   db.transactions.push({ user_id: userId, type: 'DEBIT', amount, reference: order.id })
   return { order_id: order.id, status: order.status, amount, already_processed: false, service_provider: plan.service_provider, plan_name: plan.name, idempotency_key: key, target }
@@ -74,6 +76,7 @@ class Query {
   private filters: ((row: any) => boolean)[] = []
   private patch: Record<string, unknown> | null = null
   private single_ = false
+  private max = Infinity
   constructor(private table: string) {}
   select() { return this }
   eq(col: string, val: unknown) {
@@ -84,6 +87,21 @@ class Query {
   like(col: string, pattern: string) {
     const prefix = pattern.replace(/%$/, '')
     this.filters.push(r => String(r[col]).startsWith(prefix))
+    return this
+  }
+
+  neq(col: string, val: unknown) {
+    this.filters.push(r => r[col] !== val)
+    return this
+  }
+
+  gte(col: string, val: string) {
+    this.filters.push(r => String(r[col]) >= val)
+    return this
+  }
+
+  limit(n: number) {
+    this.max = n
     return this
   }
 
@@ -113,7 +131,9 @@ class Query {
   }
 
   then(resolve: (v: unknown) => void) {
-    const hits = this.rows().filter(r => this.filters.every(f => f(r)))
+    if (this.table === 'subscription_plans' && db.planQueryError && !this.patch)
+      return resolve({ data: null, error: db.planQueryError })
+    const hits = this.rows().filter(r => this.filters.every(f => f(r))).slice(0, this.max)
     if (this.patch) {
       hits.forEach(r => Object.assign(r, this.patch))
       return resolve({ data: null, error: null })
@@ -459,6 +479,92 @@ describe('mapDebitRpcError (RPC guards from migration 0005)', () => {
     assert.equal((mapDebitRpcError('Wallet not found for user') as any).statusCode, 404)
     assert.equal((mapDebitRpcError('Subscription plan is not active') as any).statusCode, 400)
     assert.equal((mapDebitRpcError('something else') as any).statusCode, 500)
+  })
+})
+
+describe('staging incident follow-ups', () => {
+  const path = '/api/checkout/subscribe'
+
+  it('plan query network failure → 503, original error logged, nothing charged', async () => {
+    const logged: string[] = []
+    console.error = (...a: unknown[]) => void logged.push(a.join(' '))
+    db.planQueryError = { message: 'TypeError: fetch failed', code: '' }
+    const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678', amount: 3500 })
+    assert.equal(r.status, 503)
+    assert.match(r.json.message, /Nothing was charged/)
+    assert.equal(db.rpcCalls.length, 0)
+    assert.equal(balance(), 10_000)
+    assert.ok(logged.some(l => l.includes('checkout.plan_pricing_query_failed') && l.includes('fetch failed')))
+  })
+
+  it('plan query non-transient failure → 500 (not misreported as retryable)', async () => {
+    db.planQueryError = { message: 'column "x" does not exist', code: '42703' }
+    const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
+    assert.equal(r.status, 500)
+  })
+
+  it('new key while an identical order is still pending → 409, no second debit', async () => {
+    vendor.pay.push('TIMEOUT') // first order's outcome stays unknown
+    const first = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678', amount: 3500 })
+    await settled(first.json.data.orderId)
+    const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678', amount: 3500 })
+    assert.equal(r.status, 409)
+    assert.equal(r.json.error, 'DUPLICATE_PENDING_ORDER')
+    assert.equal(db.orders.length, 1)
+    assert.equal(balance(), 6500)
+  })
+
+  it('explicit confirmDuplicate → second purchase allowed', async () => {
+    vendor.pay.push('TIMEOUT')
+    const first = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
+    await settled(first.json.data.orderId)
+    vendor.pay.push(ok())
+    const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678', confirmDuplicate: true })
+    assert.equal(r.http, 202)
+    assert.equal(db.orders.length, 2)
+  })
+
+  it('different target or completed earlier order → not blocked', async () => {
+    db.wallets.set(USER, 20_000) // three ₦3,500 purchases
+    vendor.pay.push('TIMEOUT', ok())
+    const first = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
+    await settled(first.json.data.orderId)
+    const other = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08099999999' })
+    assert.equal(other.http, 202, JSON.stringify(other.json))
+    db.orders[0]!.status = 'COMPLETED'
+    vendor.pay.push(ok())
+    const again = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
+    assert.equal(again.http, 202, JSON.stringify(again.json))
+  })
+
+  it('pending order older than the window → not blocked', async () => {
+    vendor.pay.push('TIMEOUT')
+    const first = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
+    await settled(first.json.data.orderId)
+    db.orders[0]!.created_at = new Date(Date.now() - 11 * 60_000).toISOString()
+    vendor.pay.push(ok())
+    const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
+    assert.equal(r.http, 202)
+  })
+
+  it('vendor_response is recorded for pending orders (outcome unknown + last lookup)', async () => {
+    vendor.pay.push('TIMEOUT')
+    const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
+    const order = await settled(r.json.data.orderId)
+    assert.equal(order.status, 'PENDING_FULFILLMENT')
+    assert.equal(order.vendor_response.stage, 'payment-lookup')
+    assert.equal(order.vendor_response.attempt, 4)
+    assert.match(order.vendor_response.error, /timeout/)
+  })
+
+  it('vendor_response is recorded for a pending code then failure', async () => {
+    vendor.pay.push({ error: false, status: 'pending', message: 'pending', responseCode: '09', responseData: {} })
+    vendor.lookup.push({ error: true, status: 'failed', message: 'failed', responseCode: '06', responseData: {} })
+    const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
+    const order = await settled(r.json.data.orderId)
+    assert.equal(order.status, 'FAILED')
+    assert.equal(order.vendor_response.responseCode, '06')
+    assert.equal(order.vendor_response.stage, 'payment-lookup')
   })
 })
 

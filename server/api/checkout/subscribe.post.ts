@@ -18,6 +18,8 @@ const subscribeSchema = z.object({
     .number()
     .positive({ error: 'Amount must be greater than zero' })
     .optional(),
+  // Set when the customer confirms buying again while an identical order is still pending
+  confirmDuplicate: z.boolean().optional(),
 })
 
 // Handler
@@ -47,6 +49,7 @@ export default defineEventHandler(async (event) => {
       payload.idempotencyKey,
       payload.targetIdentifier,
       payload.amount,
+      { allowDuplicatePending: payload.confirmDuplicate === true },
     )
 
     if (!result.success) {

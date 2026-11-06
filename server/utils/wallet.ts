@@ -3,7 +3,7 @@ import type { WalletInsert, WalletRow } from '../../types/supabase'
 import type { Database } from '../../types/supabase-schema'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
-import { loadCheckoutPlans, resolveCheckoutAmount, toKobo } from './checkout-pricing'
+import { isTransientDbError, loadCheckoutPlans, resolveCheckoutAmount, toKobo } from './checkout-pricing'
 import { handleUtilityError } from './error-handler'
 
 const userIdSchema = z.object({
@@ -107,6 +107,58 @@ export function mapDebitRpcError(message: string, fallbackMessage = 'Failed to p
   return apiResponse.error(fallbackMessage, 500)
 }
 
+/**
+ * How long a still-pending order for the same plan + target blocks a new
+ * checkout with a different idempotency key. Covers the window in which a
+ * client retries with a fresh key while the first order's vendor outcome is
+ * still unknown — a second debit there could pay the customer twice.
+ */
+export const DUPLICATE_PENDING_WINDOW_MINUTES = 10
+
+/**
+ * Returns an error response when the user already has a recent pending order
+ * for the same plan and target under a different key, else null.
+ */
+async function checkDuplicatePendingOrder(
+  supabase: SupabaseClient<Database>,
+  userId: string,
+  planId: string,
+  target: string,
+  idempotencyKey: string,
+) {
+  const since = new Date(Date.now() - DUPLICATE_PENDING_WINDOW_MINUTES * 60_000).toISOString()
+  const { data, error } = await supabase
+    .from('orders')
+    .select('id, created_at')
+    .eq('user_id', userId)
+    .eq('plan_id', planId)
+    .eq('target_identifier', target)
+    .eq('status', 'PENDING_FULFILLMENT')
+    .neq('idempotency_key', idempotencyKey)
+    .gte('created_at', since)
+    .limit(1)
+
+  if (error) {
+    // Fail closed: if we can't check, don't risk a double purchase
+    console.error(JSON.stringify({ event: 'checkout.duplicate_check_failed', message: error.message, code: error.code || null }))
+    return isTransientDbError(error)
+      ? apiResponse.error('Checkout is temporarily unavailable. Nothing was charged; please try again.', 503)
+      : apiResponse.error('Failed to verify pending orders', 500)
+  }
+
+  const pending = data?.[0]
+  if (!pending) {
+    return null
+  }
+
+  console.warn(JSON.stringify({ event: 'checkout.duplicate_pending_blocked', userId, planId, pendingOrderId: pending.id }))
+  return apiResponse.error(
+    `You already have a pending order for this plan and number (order ${pending.id}). Wait for it to finish, or confirm to buy it again.`,
+    409,
+    'DUPLICATE_PENDING_ORDER',
+  )
+}
+
 const AMOUNT_MISMATCH_MESSAGE = 'Debited amount does not match the validated price; held for reconciliation'
 
 /** Flags an order whose recorded amount differs from the validated amount, so it is never fulfilled automatically. */
@@ -136,6 +188,11 @@ async function holdMismatchedOrder(
  *
  * Idempotency: a replayed key returns the original order only when it matches
  * this request (same user, plan, target and amount); otherwise 409.
+ *
+ * Duplicate guard: a NEW key for the same user + plan + target while an order
+ * from the last DUPLICATE_PENDING_WINDOW_MINUTES is still PENDING_FULFILLMENT
+ * is a 409 DUPLICATE_PENDING_ORDER, unless `allowDuplicatePending` is set
+ * (the customer explicitly confirmed a repeat purchase).
  */
 export async function debitRovelsubUserWallet(
   supabase: SupabaseClient<Database>,
@@ -144,6 +201,7 @@ export async function debitRovelsubUserWallet(
   idempotencyKey: string,
   target: string,
   amount?: number,
+  options: { allowDuplicatePending?: boolean } = {},
 ) {
   try {
     const {
@@ -163,6 +221,14 @@ export async function debitRovelsubUserWallet(
     // Authoritative price, resolved before any money moves
     const plans = await loadCheckoutPlans(supabase, [validatedPlanId])
     const validatedAmount = resolveCheckoutAmount(plans.get(validatedPlanId)!, clientAmount)
+
+    // Block an accidental second purchase while an earlier one is still unresolved
+    if (!options.allowDuplicatePending) {
+      const duplicate = await checkDuplicatePendingOrder(supabase, validatedUserId, validatedPlanId, validatedTarget, validatedIdempotencyKey)
+      if (duplicate) {
+        return duplicate
+      }
+    }
 
     const { data, error: rpcError } = await supabase.rpc(
       'process_subscription_debit',

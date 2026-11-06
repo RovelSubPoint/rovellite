@@ -32,6 +32,8 @@ const checkoutSchema = z.object({
     .number({ error: 'Amount must be a valid number' })
     .positive({ error: 'Amount must be greater than zero' })
     .optional(),
+  // Set when the customer confirms buying again while an identical order is still pending
+  confirmDuplicate: z.boolean().optional(),
 
   // General cart items checkout (airtime, bills, utilities)
   cartItems: z.array(cartItemSchema).optional(),
@@ -112,6 +114,7 @@ async function handleSubscriptionCheckout(
     payload.idempotencyKey,
     payload.targetIdentifier,
     payload.amount,
+    { allowDuplicatePending: payload.confirmDuplicate === true },
   )
 
   if (!result.success) {

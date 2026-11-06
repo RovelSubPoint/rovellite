@@ -78,6 +78,19 @@ export function resolveCheckoutAmount(
   return roundNaira(clientAmount)
 }
 
+const TRANSIENT_DB_ERROR = /fetch failed|network|timeout|timed out|ECONNRESET|ECONNREFUSED|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|UND_ERR|socket hang up/i
+
+/**
+ * True for errors where the query never got an answer (network, DNS, timeout,
+ * statement timeout 57014, connection failure 08xxx) as opposed to a bad query.
+ */
+export function isTransientDbError(error: { message?: string, code?: string, details?: string }): boolean {
+  const code = error.code ?? ''
+  if (code === '57014' || code.startsWith('08'))
+    return true
+  return TRANSIENT_DB_ERROR.test(`${error.message ?? ''} ${error.details ?? ''}`)
+}
+
 /**
  * Loads the plans a checkout refers to, keyed by id.
  * Throws 404 for an unknown plan and 400 for an inactive one, so nothing is
@@ -95,6 +108,23 @@ export async function loadCheckoutPlans(
     .in('id', uniqueIds)
 
   if (error) {
+    // Keep the original error: a bare 500 made a staging network failure undiagnosable
+    console.error(JSON.stringify({
+      event: 'checkout.plan_pricing_query_failed',
+      planIds: uniqueIds,
+      message: error.message,
+      code: error.code || null,
+      details: error.details || null,
+      hint: error.hint || null,
+    }))
+
+    // Network / timeout failures are transient: tell the client to retry (nothing was charged)
+    if (isTransientDbError(error)) {
+      throw createError({
+        statusCode: 503,
+        message: 'Pricing is temporarily unavailable. Nothing was charged; please try again.',
+      })
+    }
     throw createError({ statusCode: 500, message: 'Failed to load subscription plan pricing' })
   }
 

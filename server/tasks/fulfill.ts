@@ -1,5 +1,6 @@
 import type { Json } from '~~/types/supabase-schema'
 import type { createAdminSupabaseClient } from '#server/utils/supabase'
+import type { CoralPayBaseResponse, CoralPayTransactionData } from '#shared/types/coralpay'
 import { z } from 'zod'
 import {
   CoralPayOutcomeUnknownError,
@@ -87,6 +88,41 @@ async function markOrderCompleted(
   }
 }
 
+/** The parts of a CoralPay envelope worth keeping on the order. */
+function pickVendorFields(response: CoralPayBaseResponse<CoralPayTransactionData>) {
+  return { responseCode: response.responseCode, message: response.message, responseData: response.responseData }
+}
+
+/**
+ * Records the latest vendor interaction on the order, whatever its outcome, so
+ * a PENDING or FAILED order shows what CoralPay actually said (or that no
+ * answer came back). Best effort: a failed write is logged, never thrown.
+ */
+async function recordVendorResponse(
+  supabase: ReturnType<typeof createAdminSupabaseClient>,
+  orderId: string,
+  stage: 'process-payment' | 'payment-lookup',
+  outcome: { responseCode?: string, message?: string, responseData?: unknown, error?: string },
+  attempt?: number,
+): Promise<void> {
+  const vendorResponse = {
+    stage,
+    ...(attempt !== undefined ? { attempt } : {}),
+    responseCode: outcome.responseCode ?? null,
+    message: outcome.message ?? null,
+    responseData: (outcome.responseData ?? null) as Json,
+    error: outcome.error ?? null,
+    recordedAt: new Date().toISOString(),
+  }
+  const { error } = await supabase
+    .from('orders')
+    .update({ vendor_response: vendorResponse })
+    .eq('id', orderId)
+  if (error) {
+    console.error('[fulfillment] Failed to record vendor response:', { orderId, stage, error: error.message })
+  }
+}
+
 /**
  * Polls CoralPay payment-lookup with exponential backoff until the payment settles.
  * - Returns the vendor data on success.
@@ -95,7 +131,10 @@ async function markOrderCompleted(
  *   PENDING_FULFILLMENT for manual reconciliation. Never auto-reverse.
  * Any other error (network, timeout, lookup system error) is transient: keep polling.
  */
-async function pollUntilSettled(orderId: string): Promise<Record<string, Json> | null> {
+async function pollUntilSettled(
+  supabase: ReturnType<typeof createAdminSupabaseClient>,
+  orderId: string,
+): Promise<Record<string, Json> | null> {
   for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
     const delay = POLL_DELAYS_MS[attempt]!
     await new Promise(resolve => setTimeout(resolve, delay))
@@ -103,6 +142,7 @@ async function pollUntilSettled(orderId: string): Promise<Record<string, Json> |
     try {
       const lookupResponse = await paymentLookup({ paymentReference: `ref_${orderId}` })
       const lookup = interpretResponse(lookupResponse)
+      await recordVendorResponse(supabase, orderId, 'payment-lookup', pickVendorFields(lookupResponse), attempt + 1)
 
       if (lookup.action === 'COMPLETE') {
         return lookupResponse.responseData as Record<string, Json>
@@ -120,6 +160,10 @@ async function pollUntilSettled(orderId: string): Promise<Record<string, Json> |
       if (pollError instanceof VendorRejectedError) {
         throw pollError
       }
+      // Keep the underlying cause (e.g. "fetch failed", timeout) — the wrapper message alone hides it
+      const cause = pollError instanceof Error && pollError.cause instanceof Error ? `: ${pollError.cause.message}` : ''
+      const message = `${pollError instanceof Error ? pollError.message : String(pollError)}${cause}`
+      await recordVendorResponse(supabase, orderId, 'payment-lookup', { error: message }, attempt + 1)
       console.warn(`[fulfillment] Poll attempt ${attempt + 1} for order ${orderId} failed transiently:`, pollError instanceof Error ? pollError.message : pollError)
     }
   }
@@ -199,12 +243,15 @@ async function fulfillCoralPay(
     if (error instanceof CoralPayOutcomeUnknownError) {
       // The request may have reached CoralPay — find out instead of refunding
       console.warn(`[fulfillment] Outcome unknown for order ${orderId}; polling payment-lookup.`)
-      return pollUntilSettled(orderId)
+      const cause = error.cause instanceof Error ? error.cause.message : String(error.cause ?? error.message)
+      await recordVendorResponse(supabase, orderId, 'process-payment', { error: `Outcome unknown: ${cause}` })
+      return pollUntilSettled(supabase, orderId)
     }
     throw error
   }
 
   const interpretation = interpretResponse(cpResponse)
+  await recordVendorResponse(supabase, orderId, 'process-payment', pickVendorFields(cpResponse))
 
   if (interpretation.action === 'COMPLETE') {
     return cpResponse.responseData as Record<string, Json>
@@ -212,7 +259,7 @@ async function fulfillCoralPay(
 
   if (interpretation.action === 'POLL') {
     // 09/68 pending, or an unknown code
-    return pollUntilSettled(orderId)
+    return pollUntilSettled(supabase, orderId)
   }
 
   // action === 'FAIL' (codes: 06, 25, 96 on the payment itself)
