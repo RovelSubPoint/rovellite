@@ -26,9 +26,11 @@ const checkoutSchema = z.object({
   // Subscription plan checkout (premium digital subscriptions)
   subscriptionPlanId: z.uuid({ error: 'Invalid subscription plan ID' }).optional(),
   targetIdentifier: z.string().min(1, { error: 'Target identifier is required' }).optional(),
+  // Only meaningful for variable-price plans; for fixed-price plans it must equal
+  // the plan price or be omitted. Enforced by resolveCheckoutAmount in the wallet service.
   amount: z
     .number({ error: 'Amount must be a valid number' })
-    .min(50, { error: 'Subscription amount must be at least 50 NGN' })
+    .positive({ error: 'Amount must be greater than zero' })
     .optional(),
 
   // General cart items checkout (airtime, bills, utilities)
@@ -101,7 +103,8 @@ async function handleSubscriptionCheckout(
   userId: string,
   payload: any,
 ) {
-  // Call the consolidated debit utility wrapper
+  // The wallet service resolves the authoritative amount (plan price for fixed
+  // plans, validated customer amount for variable plans) BEFORE debiting.
   const result = await debitRovelsubUserWallet(
     supabase,
     userId,
@@ -117,22 +120,8 @@ async function handleSubscriptionCheckout(
   }
 
   const orderResult = result.data as Record<string, unknown>
-  const rpcAmount = Number(orderResult.amount || 0)
-
-  let finalAmount = rpcAmount
-  if (rpcAmount === 0) {
-    if (payload.amount === undefined || payload.amount === null) {
-      return apiResponse.error(
-        'An amount is required for variable-price subscription plans (minimum 50 NGN)',
-        400,
-      )
-    }
-    finalAmount = Math.round(payload.amount * 100) / 100
-    await supabase
-      .from('orders')
-      .update({ amount: finalAmount })
-      .eq('id', orderResult.order_id as string)
-  }
+  // The one amount used for the debit, the order, fulfillment and the response
+  const finalAmount = Number(orderResult.validated_amount)
 
   // If this was a duplicate idempotency key, return the existing order
   if (orderResult.already_processed) {
@@ -207,16 +196,6 @@ async function handleCartCheckout(
   //   idempotencyKey: payload.idempotencyKey,
   // })
 
-  // Server-side total verification
-  const totalAmountFromCart = cartItems.reduce(
-    (sum, item) => sum + Number(item.amount),
-    0,
-  )
-
-  if (Math.abs(totalAmountFromCart - payload.totalAmount) > 0.001) {
-    return apiResponse.error('Total amount does not match cart item sum', 400)
-  }
-
   // Zod UUID validation for each item (cheap sanity check)
   for (const item of cartItems) {
     const isUuid = z.uuid().safeParse(String(item.productId)).success
@@ -237,12 +216,15 @@ async function handleCartCheckout(
     amount: item.amount,
   }))
 
-  // Single atomic debit call — all items debit in one database transaction
+  // Single atomic debit call — all items debit in one database transaction.
+  // Item amounts are re-priced from the database inside the service, and the
+  // server total must equal payload.totalAmount.
   const result = await debitRovelsubCartCheckout(
     supabase,
     userId,
     payload.idempotencyKey,
     items,
+    payload.totalAmount,
   )
 
   if (!result.success) {
@@ -250,14 +232,15 @@ async function handleCartCheckout(
     return result
   }
 
-  const checkoutResult = result.data as { orders: any[] }
+  const checkoutResult = result.data as { orders: any[], validated_total: number }
   const orders = checkoutResult.orders
 
-  // Dispatch background fulfillments ONLY now that checkout debit has fully succeeded
+  // Dispatch background fulfillments ONLY now that checkout debit has fully succeeded.
+  // `held` orders recorded an amount that differs from the validated price — never fulfil those.
   const fulfillmentPromises: Promise<void>[] = []
 
   for (const order of orders) {
-    if (!order.already_processed) {
+    if (!order.already_processed && !order.held) {
       const promise = fulfillOrder(supabase, {
         orderId: order.order_id as string,
         userId,
@@ -304,7 +287,7 @@ async function handleCartCheckout(
         serviceProvider: o.service_provider,
         alreadyProcessed: o.already_processed ?? false,
       })),
-      totalAmount: payload.totalAmount,
+      totalAmount: checkoutResult.validated_total,
       itemCount: cartItems.length,
     },
     'Checkout accepted. Fulfillment in progress.',

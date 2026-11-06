@@ -3,6 +3,7 @@ import type { WalletInsert, WalletRow } from '../../types/supabase'
 import type { Database } from '../../types/supabase-schema'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
+import { loadCheckoutPlans, resolveCheckoutAmount, toKobo } from './checkout-pricing'
 import { handleUtilityError } from './error-handler'
 
 const userIdSchema = z.object({
@@ -94,7 +95,36 @@ export function mapDebitRpcError(message: string, fallbackMessage = 'Failed to p
   return apiResponse.error(fallbackMessage, 500)
 }
 
-// debit user wallet (wraps process_subscription_debit RPC)
+const AMOUNT_MISMATCH_MESSAGE = 'Debited amount does not match the validated price; held for reconciliation'
+
+/** Flags an order whose recorded amount differs from the validated amount, so it is never fulfilled automatically. */
+async function holdMismatchedOrder(
+  supabase: SupabaseClient<Database>,
+  orderId: string,
+  expected: number,
+  recorded: number,
+) {
+  console.error(JSON.stringify({ event: 'checkout.amount_mismatch', orderId, expected, recorded }))
+  const { error } = await supabase
+    .from('orders')
+    .update({ error_message: AMOUNT_MISMATCH_MESSAGE, updated_at: new Date().toISOString() })
+    .eq('id', orderId)
+  if (error) {
+    console.error('[wallet] Failed to flag mismatched order:', { orderId, error: error.message })
+  }
+}
+
+/**
+ * Debits the wallet for one subscription plan (wraps process_subscription_debit RPC).
+ *
+ * The amount is NEVER taken from the client for a fixed-price plan: it is
+ * resolved from the database by `resolveCheckoutAmount` before the RPC runs,
+ * and that same value is passed as p_amount, returned as `validated_amount`,
+ * and used for fulfillment by the caller.
+ *
+ * Idempotency: a replayed key returns the original order only when it matches
+ * this request (same user, plan, target and amount); otherwise 409.
+ */
 export async function debitRovelsubUserWallet(
   supabase: SupabaseClient<Database>,
   userId: string,
@@ -109,7 +139,7 @@ export async function debitRovelsubUserWallet(
       planId: validatedPlanId,
       idempotencyKey: validatedIdempotencyKey,
       target: validatedTarget,
-      amount: validatedAmount,
+      amount: clientAmount,
     } = walletDebitSchema.parse({
       userId,
       planId,
@@ -117,6 +147,10 @@ export async function debitRovelsubUserWallet(
       target,
       amount,
     })
+
+    // Authoritative price, resolved before any money moves
+    const plans = await loadCheckoutPlans(supabase, [validatedPlanId])
+    const validatedAmount = resolveCheckoutAmount(plans.get(validatedPlanId)!, clientAmount)
 
     const { data, error: rpcError } = await supabase.rpc(
       'process_subscription_debit',
@@ -134,15 +168,53 @@ export async function debitRovelsubUserWallet(
     }
 
     const orderResult = data as Record<string, any>
+    const orderId = orderResult.order_id as string
+
+    if (orderResult.already_processed) {
+      // A replayed key must describe the same checkout, or it could be used to
+      // pass off a different plan/amount as already paid.
+      const { data: existing, error: existingError } = await supabase
+        .from('orders')
+        .select('user_id, plan_id, target_identifier, amount')
+        .eq('id', orderId)
+        .single()
+
+      if (existingError || !existing) {
+        return apiResponse.error('Failed to verify the existing order for this idempotency key', 500)
+      }
+
+      if (
+        existing.user_id !== validatedUserId
+        || existing.plan_id !== validatedPlanId
+        || existing.target_identifier !== validatedTarget
+        || toKobo(Number(existing.amount)) !== toKobo(validatedAmount)
+      ) {
+        return apiResponse.error(
+          'This idempotency key was already used for a different checkout. Use a new key for a new purchase.',
+          409,
+          'IDEMPOTENCY_CONFLICT',
+        )
+      }
+
+      return apiResponse.success(
+        { ...orderResult, amount: Number(existing.amount), validated_amount: validatedAmount },
+        'Order was already processed (idempotency)',
+      )
+    }
+
+    // Defence in depth: the RPC must have recorded exactly the validated amount
+    const recordedAmount = Number(orderResult.amount)
+    if (toKobo(recordedAmount) !== toKobo(validatedAmount)) {
+      await holdMismatchedOrder(supabase, orderId, validatedAmount, recordedAmount)
+      return apiResponse.error(AMOUNT_MISMATCH_MESSAGE, 500, 'AMOUNT_MISMATCH')
+    }
 
     return apiResponse.success(
-      orderResult,
-      orderResult.already_processed
-        ? 'Order was already processed (idempotency)'
-        : 'Wallet debited successfully',
+      { ...orderResult, validated_amount: validatedAmount },
+      'Wallet debited successfully',
     )
   }
-  catch (error: any) {
+  catch (error) {
     return handleUtilityError(error, 'Failed to process subscription checkout')
   }
 }
@@ -193,29 +265,53 @@ const cartCheckoutSchema = z.object({
   items: z.array(cartCheckoutItemSchema).min(1, 'At least one item is required for cart checkout'),
 })
 
-// debit cart checkout (wraps process_cart_checkout RPC)
+/**
+ * Debits the wallet once for N cart items (wraps process_cart_checkout RPC).
+ *
+ * Each item's amount is resolved from the database by `resolveCheckoutAmount`
+ * before the RPC — a client item amount is never trusted for a fixed-price
+ * plan. `clientTotal` must equal the server-computed total. The result carries
+ * `validated_total`; any order whose recorded amount differs from its validated
+ * amount is flagged `held: true` and must not be fulfilled.
+ */
 export async function debitRovelsubCartCheckout(
   supabase: SupabaseClient<Database>,
   userId: string,
   masterIdempotencyKey: string,
   items: CartCheckoutItem[],
+  clientTotal: number,
 ) {
   try {
     const {
       userId: validatedUserId,
       masterIdempotencyKey: validatedKey,
-      items: validatedItems,
+      items: parsedItems,
     } = cartCheckoutSchema.parse({
       userId,
       masterIdempotencyKey,
       items,
     })
 
+    // Authoritative prices, resolved before any money moves
+    const plans = await loadCheckoutPlans(supabase, parsedItems.map(i => i.plan_id))
+    const validatedItems = parsedItems.map(item => ({
+      ...item,
+      amount: resolveCheckoutAmount(plans.get(item.plan_id)!, item.amount),
+    }))
+
+    const validatedTotalKobo = validatedItems.reduce((sum, i) => sum + toKobo(i.amount), 0)
+    if (validatedTotalKobo !== toKobo(clientTotal)) {
+      return apiResponse.error(
+        `Total amount does not match the cart's prices (expected ₦${validatedTotalKobo / 100})`,
+        400,
+      )
+    }
+
     const { data, error: rpcError } = await supabase.rpc(
       'process_cart_checkout',
       {
         p_user_id: validatedUserId,
-        p_items: validatedItems as any,
+        p_items: validatedItems,
         p_master_idempotency_key: validatedKey,
       },
     )
@@ -224,14 +320,24 @@ export async function debitRovelsubCartCheckout(
       return mapDebitRpcError(rpcError.message, 'Failed to process cart checkout')
     }
 
-    const orderResult = data as Record<string, any>
+    const orderResult = data as { orders: Record<string, any>[] }
+    const expectedByKey = new Map(validatedItems.map(i => [i.idempotency_key, i.amount]))
+
+    // Defence in depth: each new order must have recorded exactly its validated amount
+    for (const order of orderResult.orders ?? []) {
+      const expected = expectedByKey.get(order.idempotency_key)
+      if (!order.already_processed && expected !== undefined && toKobo(Number(order.amount)) !== toKobo(expected)) {
+        order.held = true
+        await holdMismatchedOrder(supabase, order.order_id, expected, Number(order.amount))
+      }
+    }
 
     return apiResponse.success(
-      orderResult,
+      { ...orderResult, validated_total: validatedTotalKobo / 100 },
       'Wallet debited successfully',
     )
   }
-  catch (error: any) {
+  catch (error) {
     return handleUtilityError(error, 'Failed to process cart checkout')
   }
 }

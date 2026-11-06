@@ -14,7 +14,7 @@
     "db:migrate": "drizzle-kit migrate --config ./server/database/drizzle.config.ts",
     "db:push": "drizzle-kit push --config ./server/database/drizzle.config",
     "typecheck": "nuxt typecheck",
-    "test": "node --no-warnings --experimental-strip-types server/utils/catalog-taxonomy.test.ts",
+    "test": "node --no-warnings --experimental-transform-types --import ./server/tests/register.mjs --test server/utils/catalog-taxonomy.test.ts server/tests/checkout-pricing.test.ts",
     "db:types": "supabase gen types typescript --linked > types/supabase-schema.ts"
   },
   "dependencies": {

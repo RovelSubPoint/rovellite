@@ -149,26 +149,46 @@ Never reimplement a debit/credit in TypeScript — call the RPC.
 - **Subscription** — `subscriptionPlanId` (uuid) + `targetIdentifier` + `idempotencyKey` (uuid), optional `amount` (≥ 50 NGN for variable-price plans).
 - **Cart** — `cartItems[]` + `totalAmount` + `idempotencyKey`.
 
-`POST /api/checkout/subscribe` is the older single-plan route; it calls the same RPC
-inline rather than through `utils/wallet.ts`. Prefer `/api/checkout` for new work.
+`POST /api/checkout/subscribe` is the older single-plan route (the storefront still
+calls it); it goes through the same `debitRovelsubUserWallet()` service. Prefer
+`/api/checkout` for new work.
+
+**Pricing rule — `utils/checkout-pricing.ts`, never bypass it.** The amount charged
+is resolved from the database by `resolveCheckoutAmount()` inside the wallet service,
+**before** the debit RPC:
+
+- **Fixed-price plan** → `plan.price`. A client `amount` is optional, but if sent it
+  must equal the price to the kobo, or the request is a 400. Never silently corrected.
+- **Variable-price plan** (price 0 / `metadata.coralpay.isVariableAmount`) → the
+  client `amount`, required, ≥ `MIN_VARIABLE_AMOUNT` (50 NGN), rounded to kobo.
+
+That one `validated_amount` is passed as `p_amount` and used for the wallet debit,
+order, transaction row, CoralPay request and response. Money is compared in integer
+kobo (`toKobo`). The RPC charges `p_amount` when given, so a client amount must never
+reach it unvalidated.
 
 Both paths:
 
 1. Validate with Zod (`.refine()` enforces the either/or and the conditional requirements).
 2. Authenticate (session or Bearer).
-3. Cart path only: recompute the item sum server-side and reject a `totalAmount`
-   mismatch > 0.001; require every `productId` to be a UUID.
-4. Debit via RPC. Variable-price plans come back with `amount = 0`; the handler then
-   requires the client `amount`, rounds to 2dp, and patches `orders.amount`.
+3. `loadCheckoutPlans()` → 404 unknown plan / 400 inactive plan; `resolveCheckoutAmount()`
+   per plan. Cart path: every item is re-priced, `totalAmount` must equal the
+   server total, every `productId` must be a UUID.
+4. Debit via RPC with the validated amount. If the RPC records a different amount the
+   order is flagged (`error_message`) and **not fulfilled** (`AMOUNT_MISMATCH` /
+   cart `held: true`).
 5. Dispatch `fulfillOrder()` in the background — `event.waitUntil()` when the runtime
    provides it (Vercel), otherwise a detached promise with a `.catch`.
 6. Return **202 Accepted** with the order id(s). Clients poll `GET /api/orders/:id`.
 
 **Idempotency.** The client key is a UUID; the cart path derives a per-item key as
-`${idempotencyKey}-${index}-${productId}`. A replayed key returns the existing order
-with `alreadyProcessed: true` and skips fulfillment.
+`${idempotencyKey}-${index}-${productId}`. Pricing is validated before the RPC, so a
+replay can't bypass it. A replayed key returns the existing order with
+`alreadyProcessed: true` and skips fulfillment — but only if it matches the original
+(user, plan, target, amount); otherwise **409 `IDEMPOTENCY_CONFLICT`**. Nothing
+rewrites an existing order's amount.
 
-`POST /api/cart/validate` prices a plan before checkout (cached 20 min, `expiresAt`
+`POST /api/cart/validate` prices a plan with the same `resolveCheckoutAmount()` rule (cached 20 min, `expiresAt`
 always computed fresh so a cached entry can't hand back a stale expiry).
 
 ---
@@ -331,7 +351,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 pnpm dev            # Nuxt dev server
 pnpm lint           # eslint (antfu config, stylistic on)
 pnpm typecheck      # vue-tsc
-pnpm test           # catalog taxonomy tests (node:assert, no runner); also run in CI
+pnpm test           # node:test — taxonomy + checkout pricing (server/tests/); also run in CI
 pnpm db:types       # regenerate types/supabase-schema.ts from the linked project
 ```
 

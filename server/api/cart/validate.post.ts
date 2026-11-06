@@ -3,6 +3,7 @@ import { createError, defineEventHandler, readBody } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { resolveCheckoutAmount } from '#server/utils/checkout-pricing'
 import { handleUtilityError } from '#server/utils/error-handler'
 import {
   extractBillerInfo,
@@ -18,9 +19,10 @@ import { createAdminSupabaseClient } from '#server/utils/supabase'
 const cartValidationSchema = z.object({
   subscriptionPlanId: z.string().uuid({ message: 'Invalid subscription plan ID format' }),
   targetIdentifier: z.string().min(1, { error: 'Target identifier is required (e.g. phone number)' }),
+  // Validated against the plan by resolveCheckoutAmount (min 50 NGN for variable plans)
   amount: z
     .number()
-    .min(50, { error: 'Subscription amount must be at least 50 NGN' })
+    .positive({ error: 'Amount must be greater than zero' })
     .optional(),
 })
 
@@ -80,27 +82,6 @@ async function fetchValidPlan(
   return plan
 }
 
-// Pricing Helper
-
-/**
- * Resolves the validated price for fixed and variable plans.
- * Throws 400 if variable plan is missing a user-supplied amount.
- */
-function resolvePrice(rawPrice: number, isVariable: boolean, amount: number | undefined): number {
-  if (!isVariable)
-    return rawPrice
-
-  if (amount === undefined || amount === null) {
-    throw createError({
-      statusCode: 400,
-      message: 'An amount is required for this variable-price subscription plan (minimum 50 NGN)',
-    })
-  }
-
-  // Sanitize floating point to 2 decimal places
-  return Math.round(amount * 100) / 100
-}
-
 // Handler
 
 export default defineEventHandler(async (event) => {
@@ -131,7 +112,9 @@ export default defineEventHandler(async (event) => {
         const billerSlug = resolveBillerSlug(billerInfo, metadata)
         const rawPrice = safePrice(plan.price)
         const isVariableAmount = isVariableAmountPlan(rawPrice, metadata)
-        const validatedPrice = resolvePrice(rawPrice, isVariableAmount, amount)
+        // Same rule as checkout: a fixed-price plan quotes its DB price and rejects
+        // any other amount; a variable plan needs a valid customer amount.
+        const validatedPrice = resolveCheckoutAmount({ name: plan.name, price: rawPrice, isVariableAmount }, amount)
 
         const taxFees = 0 // Digital subscriptions carry zero tax
         const totalAmount = validatedPrice + taxFees

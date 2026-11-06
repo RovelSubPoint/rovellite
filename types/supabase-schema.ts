@@ -10,7 +10,7 @@ export interface Database {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
   __InternalSupabase: {
-    PostgrestVersion: '12.2.12 (cd3cf9e)'
+    PostgrestVersion: '12.2.12'
   }
   graphql_public: {
     Tables: {
@@ -368,7 +368,7 @@ export interface Database {
           metadata: Json | null
           name: string
           price: number
-          product_type: string | null
+          product_type: string
           service_provider: Database['public']['Enums']['service_provider']
           slug: string | null
           updated_at: string
@@ -381,7 +381,7 @@ export interface Database {
           metadata?: Json | null
           name: string
           price: number
-          product_type?: string | null
+          product_type: string
           service_provider: Database['public']['Enums']['service_provider']
           slug?: string | null
           updated_at?: string
@@ -394,7 +394,7 @@ export interface Database {
           metadata?: Json | null
           name?: string
           price?: number
-          product_type?: string | null
+          product_type?: string
           service_provider?: Database['public']['Enums']['service_provider']
           slug?: string | null
           updated_at?: string
