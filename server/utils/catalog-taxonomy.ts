@@ -17,6 +17,13 @@ export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
   'transport',
 ] as const
 
+/**
+ * Shape every biller slug and vendor slug must have before it is used in a
+ * PostgREST filter string, a cache key or a vendor URL path. Blocks filter
+ * injection (`,` `(` `)` `.`) and unbounded keys.
+ */
+export const SAFE_SLUG_PATTERN = /^[\w-]{1,64}$/
+
 // Extracted to module level — visible, testable, easy to extend
 const AIRTIME_KEYWORDS = ['airtime', 'prepaid', 'topup', 'recharge'] as const
 
@@ -80,14 +87,32 @@ function hasAirtimeKeyword(slug: string | null | undefined, name: string | null 
   return AIRTIME_KEYWORDS.some(keyword => text.includes(keyword))
 }
 
+/**
+ * Signs a package is a data bundle even when its name also says
+ * "recharge"/"topup" (e.g. "MTN Data Recharge 1GB"): a volume, "data" or "bundle".
+ */
+const DATA_MARKER = /\d+(?:\.\d+)?\s?[gmt]b\b|\bdata\b|\bbundle\b/i
+
+interface PackageInfo { amount?: number | null, slug?: string | null, name?: string | null }
+
+/**
+ * True when a FIXED-price telco package is classified as airtime only because
+ * its name has an airtime keyword and no data marker. The sync logs these so a
+ * misclassified bundle is visible rather than silently deactivated.
+ */
+export function isKeywordAirtime(pkg: PackageInfo): boolean {
+  if ((pkg.amount ?? 0) === 0)
+    return false
+  return hasAirtimeKeyword(pkg.slug, pkg.name)
+    && !DATA_MARKER.test(`${pkg.slug ?? ''} ${pkg.name ?? ''}`)
+}
+
 /** Classifies a telco package as airtime or data based on amount + keywords. */
-function classifyTelcoPackage(
-  pkg: { amount?: number | null, slug?: string | null, name?: string | null },
-): 'airtime' | 'data' {
+function classifyTelcoPackage(pkg: PackageInfo): 'airtime' | 'data' {
   const amount = pkg.amount ?? 0
   if (amount === 0)
     return 'airtime'
-  return hasAirtimeKeyword(pkg.slug, pkg.name) ? 'airtime' : 'data'
+  return isKeywordAirtime(pkg) ? 'airtime' : 'data'
 }
 
 /**

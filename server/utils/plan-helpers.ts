@@ -21,6 +21,7 @@ export interface BillerInfo {
   category?: string | null
   group_slug?: string | null
   skip_validation?: boolean | null
+  is_active?: boolean | null
 }
 
 export interface SubscriptionPlanRow {

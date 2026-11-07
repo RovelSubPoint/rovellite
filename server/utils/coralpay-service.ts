@@ -25,6 +25,21 @@ import {
 } from '#shared/validations/coralpay.schema'
 import { CACHE_TTL, cacheKeys, getOrSet } from './redis-cache'
 
+// Errors
+
+/**
+ * Thrown by `processPayment` when the request may have reached CoralPay but no
+ * usable response came back (timeout, dropped connection, HTTP error).
+ * The vendor may still settle the payment, so callers must poll
+ * `paymentLookup` and never refund on this error.
+ */
+export class CoralPayOutcomeUnknownError extends Error {
+  constructor(readonly paymentReference: string, options?: { cause?: unknown }) {
+    super(`CoralPay outcome unknown for payment ${paymentReference}`, options)
+    this.name = 'CoralPayOutcomeUnknownError'
+  }
+}
+
 // Configuration
 
 function getCoralPayConfig() {
@@ -97,7 +112,7 @@ export async function getBillersByGroupId(id: number | string): Promise<CoralPay
   return getOrSet(
     cacheKeys.billerGroupById(id),
     async () => {
-      const response = await coralPayFetch<CoralPayBiller[]>(`/billers/group/${id}`)
+      const response = await coralPayFetch<CoralPayBiller[]>(`/billers/group/${encodeURIComponent(id)}`)
 
       if (response.error === true) {
         throw createError({ statusCode: 502, message: response.message || 'Failed to fetch biller group' })
@@ -119,7 +134,13 @@ export async function getPackagesByBillerSlug(slug: string): Promise<CoralPayPac
   return getOrSet(
     cacheKeys.packagesBySlug(slug),
     async () => {
-      const response = await coralPayFetch<CoralPayPackage[]>(`/packages/biller/slug/${slug}`)
+      const response = await coralPayFetch<CoralPayPackage[]>(`/packages/biller/slug/${encodeURIComponent(slug)}`)
+
+      // Throw (never cache) a vendor error, so the sync sees a failure rather than "no packages"
+      if (response.error === true) {
+        throw createError({ statusCode: 502, message: response.message || 'Failed to fetch packages' })
+      }
+
       return response.responseData
     },
     CACHE_TTL.PACKAGES,
@@ -128,9 +149,19 @@ export async function getPackagesByBillerSlug(slug: string): Promise<CoralPayPac
 
 //  Customer Lookup
 
+/** Carries a vendor error response out of `getOrSet` so it is returned but never cached. */
+class UncacheableLookupResponse extends Error {
+  constructor(readonly response: CoralPayBaseResponse<CoralPayCustomerData>) {
+    super('Customer lookup returned an error response')
+    this.name = 'UncacheableLookupResponse'
+  }
+}
+
 /**
  * Perform customer lookup/validation with CoralPay.
- * Cached in Redis for CACHE_TTL.CUSTOMER_LOOKUP seconds.
+ * Successful lookups are cached for CACHE_TTL.CUSTOMER_LOOKUP seconds, keyed by
+ * biller, product and customer. Error responses are returned but never cached,
+ * so a transient vendor error can't stick for 10 minutes.
  */
 export async function customerLookup(
   payload: CoralPayCustomerLookupPayload,
@@ -138,20 +169,35 @@ export async function customerLookup(
   // Validate payload
   const validated = coralPayCustomerLookupPayloadSchema.parse(payload)
 
-  // Check cache first
-  const cacheKey = cacheKeys.customerLookup(validated.billerSlug, String(validated.customerId))
-
-  return getOrSet(
-    cacheKey,
-    async () => {
-      const response = await coralPayFetch<CoralPayCustomerData>(
-        '/transactions/customer-lookup',
-        { method: 'POST', body: validated },
-      )
-      return response
-    },
-    CACHE_TTL.CUSTOMER_LOOKUP,
+  const cacheKey = cacheKeys.customerLookup(
+    validated.billerSlug,
+    String(validated.customerId),
+    validated.productName,
   )
+
+  try {
+    return await getOrSet(
+      cacheKey,
+      async () => {
+        const response = await coralPayFetch<CoralPayCustomerData>(
+          '/transactions/customer-lookup',
+          { method: 'POST', body: validated },
+        )
+        // getOrSet never caches a thrown fetcher
+        if (response.error === true) {
+          throw new UncacheableLookupResponse(response)
+        }
+        return response
+      },
+      CACHE_TTL.CUSTOMER_LOOKUP,
+    )
+  }
+  catch (error) {
+    if (error instanceof UncacheableLookupResponse) {
+      return error.response
+    }
+    throw error
+  }
 }
 
 // Process Payment
@@ -159,19 +205,27 @@ export async function customerLookup(
 /**
  * Submit a payment to CoralPay.
  * NOT cached — every call is a financial transaction.
+ *
+ * Failures before the request is sent (invalid payload, missing credentials)
+ * throw as-is. Any failure after that throws `CoralPayOutcomeUnknownError`,
+ * because the vendor may already have processed the payment.
  */
 export async function processPayment(
   payload: CoralPayProcessPaymentPayload,
 ): Promise<CoralPayBaseResponse<CoralPayTransactionData>> {
-  // Validate payload
+  // Validate payload and credentials before anything is sent
   const validated = coralPayProcessPaymentPayloadSchema.parse(payload)
+  getCoralPayConfig()
 
-  const response = await coralPayFetch<CoralPayTransactionData>(
-    '/transactions/process-payment',
-    { method: 'POST', body: validated, timeout: 30000 },
-  )
-
-  return response
+  try {
+    return await coralPayFetch<CoralPayTransactionData>(
+      '/transactions/process-payment',
+      { method: 'POST', body: validated, timeout: 30000 },
+    )
+  }
+  catch (error) {
+    throw new CoralPayOutcomeUnknownError(validated.paymentReference, { cause: error })
+  }
 }
 
 // Payment Lookup
@@ -227,11 +281,12 @@ export function interpretResponse(response: CoralPayBaseResponse<CoralPayTransac
     return { action: 'FAIL', code, message: customerMessage || response.message, customerMessage, transactionId, token }
   }
 
-  // Unknown code — treat as failure
+  // Unknown or missing code — the outcome is not known, so keep polling.
+  // Refunding here could pay the customer twice if the vendor settles later.
   return {
-    action: 'FAIL',
+    action: 'POLL',
     code,
-    message: customerMessage || response.message || `Unknown response code: ${code}`,
+    message: response.message || `Unknown response code: ${code || '(none)'}`,
     customerMessage,
     transactionId,
     token,

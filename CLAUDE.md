@@ -9,6 +9,8 @@ Money flow in one line:
 checkout → background task fulfills the order with CoralPay → refund on failure.**
 
 ---
+## What you are not allowed to do!
+→ do not open/use or view .env file secret keys
 
 ## 🧭 Layout
 
@@ -37,8 +39,8 @@ talks to Supabase with the service-role key.
 **Two accepted credentials, checked in this order by every protected route:**
 
 ```ts
-const userId = event.context.user?.uid                    // 1. session cookie
-  || (await verifyAuthToken(event)).decodedToken.uid      // 2. Bearer ID token
+const userId = event.context.user?.uid // 1. session cookie
+  || (await verifyAuthToken(event)).decodedToken.uid // 2. Bearer ID token
 ```
 
 1. **Session cookie** — `__session`, httpOnly, `sameSite: lax`, 14-day sliding window.
@@ -78,7 +80,7 @@ Admin routes therefore carry no auth code of their own.
 ban 300s; tighter per-route caps on login (5), signup (3), forgot-password (3),
 BVN verify (3), checkout (20), virtual-account/* (20), PalmPay webhook (50),
 user/avatar (10), user/change-password (5), user/delete-account (3),
-admin/coral-pay/process-payment (5), admin/coral-pay/payment-lookup (20),
+customer-enquiry (10), admin/coral-pay/process-payment (5), admin/coral-pay/payment-lookup (20),
 admin/virtual-account/query-one (20).
 
 Webhook signatures: PalmPay uses RSA-SHA1 over an MD5 digest of sorted params
@@ -92,9 +94,9 @@ Webhook signatures: PalmPay uses RSA-SHA1 over an MD5 digest of sorted params
 Every route returns the envelope from `server/utils/api-response.ts` — never a bare object:
 
 ```ts
-apiResponse.success(data, message)          // { success: true, data, message, timestamp }
+apiResponse.success(data, message) // { success: true, data, message, timestamp }
 apiResponse.error(message, statusCode, code)// { success: false, message, statusCode, error, timestamp }
-apiResponse.validationError(errors)         // adds errors[]: { field, message, code }
+apiResponse.validationError(errors) // adds errors[]: { field, message, code }
 ```
 
 Catch blocks delegate to `handleUtilityError(error, fallbackMessage)`, which maps
@@ -115,7 +117,8 @@ session persistence). Drizzle is installed and `db:generate`/`db:migrate` script
 exist, and `utils/drizzle.ts` builds a client from `DATABASE_URL`, but
 `server/database/schema.ts` is absent and nothing imports `db` — **Drizzle is
 currently unused**; all access goes through the Supabase client and RPCs. Schema
-changes live as plain SQL in `server/database/migrations/` (`0001`–`0003`).
+changes live as plain SQL in `server/database/migrations/` (`0001`–`0004`; `0004`
+makes `product_type` NOT NULL and must be applied after a full catalog sync).
 
 **Tables:** `profiles`, `wallets`, `virtual_accounts`, `bvn_verifications`,
 `transactions`, `billers`, `subscription_plans`, `carts`, `cart_items`, `orders`,
@@ -146,26 +149,59 @@ Never reimplement a debit/credit in TypeScript — call the RPC.
 - **Subscription** — `subscriptionPlanId` (uuid) + `targetIdentifier` + `idempotencyKey` (uuid), optional `amount` (≥ 50 NGN for variable-price plans).
 - **Cart** — `cartItems[]` + `totalAmount` + `idempotencyKey`.
 
-`POST /api/checkout/subscribe` is the older single-plan route; it calls the same RPC
-inline rather than through `utils/wallet.ts`. Prefer `/api/checkout` for new work.
+`POST /api/checkout/subscribe` is the older single-plan route (the storefront still
+calls it); it goes through the same `debitRovelsubUserWallet()` service. Prefer
+`/api/checkout` for new work.
+
+**Pricing rule — `utils/checkout-pricing.ts`, never bypass it.** The amount charged
+is resolved from the database by `resolveCheckoutAmount()` inside the wallet service,
+**before** the debit RPC:
+
+- **Fixed-price plan** → `plan.price`. A client `amount` is optional, but if sent it
+  must equal the price to the kobo, or the request is a 400. Never silently corrected.
+- **Variable-price plan** (price 0 / `metadata.coralpay.isVariableAmount`) → the
+  client `amount`, required, ≥ `MIN_VARIABLE_AMOUNT` (50 NGN), rounded to kobo.
+
+That one `validated_amount` is passed as `p_amount` and used for the wallet debit,
+order, transaction row, CoralPay request and response. Money is compared in integer
+kobo (`toKobo`). The RPC charges `p_amount` when given, so a client amount must never
+reach it unvalidated.
 
 Both paths:
 
 1. Validate with Zod (`.refine()` enforces the either/or and the conditional requirements).
 2. Authenticate (session or Bearer).
-3. Cart path only: recompute the item sum server-side and reject a `totalAmount`
-   mismatch > 0.001; require every `productId` to be a UUID.
-4. Debit via RPC. Variable-price plans come back with `amount = 0`; the handler then
-   requires the client `amount`, rounds to 2dp, and patches `orders.amount`.
+3. `loadCheckoutPlans()` → 404 unknown plan / 400 inactive plan; `resolveCheckoutAmount()`
+   per plan. Cart path: every item is re-priced, `totalAmount` must equal the
+   server total, every `productId` must be a UUID.
+4. Debit via RPC with the validated amount. If the RPC records a different amount the
+   order is flagged (`error_message`) and **not fulfilled** (`AMOUNT_MISMATCH` /
+   cart `held: true`).
 5. Dispatch `fulfillOrder()` in the background — `event.waitUntil()` when the runtime
    provides it (Vercel), otherwise a detached promise with a `.catch`.
 6. Return **202 Accepted** with the order id(s). Clients poll `GET /api/orders/:id`.
 
 **Idempotency.** The client key is a UUID; the cart path derives a per-item key as
-`${idempotencyKey}-${index}-${productId}`. A replayed key returns the existing order
-with `alreadyProcessed: true` and skips fulfillment.
+`${idempotencyKey}-${index}-${productId}`. Pricing is validated before the RPC, so a
+replay can't bypass it. A replayed key returns the existing order with
+`alreadyProcessed: true` and skips fulfillment — but only if it matches the original
+(user, plan, target, amount); otherwise **409 `IDEMPOTENCY_CONFLICT`**. Nothing
+rewrites an existing order's amount.
 
-`POST /api/cart/validate` prices a plan before checkout (cached 20 min, `expiresAt`
+**Duplicate-purchase guard.** A *new* key for the same user + plan + target while an
+order from the last 10 minutes (`DUPLICATE_PENDING_WINDOW_MINUTES`) is still
+`PENDING_FULFILLMENT` is a **409 `DUPLICATE_PENDING_ORDER`** — a fresh-key retry
+during an unknown vendor outcome could otherwise pay twice. The client sends
+`confirmDuplicate: true` for a deliberate repeat purchase. The check runs in the API
+before the RPC (not under the wallet lock), so two simultaneous fresh-key requests
+can still both pass.
+
+**Pricing lookup failures.** A failed plan-pricing query is logged
+(`checkout.plan_pricing_query_failed`) with the original error. Network, timeout and
+connection errors return **503 "Nothing was charged; please try again"**; other
+failures return 500.
+
+`POST /api/cart/validate` prices a plan with the same `resolveCheckoutAmount()` rule (cached 20 min, `expiresAt`
 always computed fresh so a cached entry can't hand back a stale expiry).
 
 ---
@@ -181,21 +217,32 @@ fulfillOrder(supabase, payload)
   │    ├─ read plan metadata.coralpay.packageSlug (throws if missing)
   │    ├─ read profile (phone + email required by the vendor)
   │    ├─ save vendor_request, POST /transactions/process-payment
+  │    │    └─ throws CoralPayOutcomeUnknownError (timeout / network / HTTP) → POLL
   │    └─ interpretResponse():
-  │         00        → COMPLETE  → mark COMPLETED + vendor_tx_id + fulfillment_token
-  │         09 / 68   → POLL      → payment-lookup at 10s, 20s, 40s, 80s
-  │         06/25/96  → FAIL      → throw
+  │         00            → COMPLETE → mark COMPLETED + vendor_tx_id + fulfillment_token
+  │         09/68/unknown → POLL     → pollUntilSettled(): payment-lookup at 10s, 20s, 40s, 80s
+  │         06/25/96      → FAIL     → throw VendorRejectedError
   ├─ SOCHITEL → throws "not yet implemented" (deliberate: never fake a completion)
   └─ catch → rollbackOrder() → reverse_subscription_debit RPC
 ```
 
-**The rule that must not be broken:** when polling is exhausted and the transaction
-is still pending, `fulfillCoralPay` returns `null` and the order is **left as
-PENDING_FULFILLMENT for manual reconciliation**. Never auto-reverse a pending
-transaction — the vendor may still settle it and the user would be paid twice.
+**The rule that must not be broken:** when the vendor outcome is not definitely
+known, the order is **left as PENDING_FULFILLMENT** with `error_message =
+'Vendor outcome unknown; awaiting reconciliation'`. Never auto-reverse it — the
+vendor may still settle and the user would be paid twice. That covers polling
+exhausted, an unknown/empty response code, and any failure after
+`process-payment` was dispatched (`CoralPayOutcomeUnknownError`). Only errors
+before dispatch (bad payload, missing credentials) and a definite rejection
+(`VendorRejectedError`) reach rollback.
 
-Transient network errors during polling are swallowed and retried; business-logic
-failures re-throw immediately into rollback.
+Every vendor interaction (payment reply, each lookup, or the transport error) is
+recorded in `orders.vendor_response` (`stage`, `attempt`, `responseCode`, `error`), so a
+pending order shows what CoralPay last said.
+
+While polling, only lookup code `06` is a definite failure: `25` means the
+record is not found *yet* and `96` means the lookup itself errored, so both keep
+polling. Network errors during polling are retried. Reconcile flagged orders
+with `GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
 
 ---
 
@@ -251,6 +298,23 @@ transport`) by `utils/catalog-taxonomy.ts` (unit-tested in `catalog-taxonomy.tes
 that list must match the `subscription_plans.product_type` CHECK constraint. Scheduled nightly at **02:00** via `nitro.scheduledTasks`, and triggerable by
 an admin at `POST /api/admin/sync-catalog`.
 
+How the sync behaves (keep these properties when changing it):
+
+- **Fresh data** — it clears the `coralpay:biller-group` / `coralpay:packages` cache
+  first, so it never writes stale vendor prices.
+- **One run at a time** — an in-process flag plus a best-effort storage lock
+  (`lock:sync-coralpay-catalog`, 15 min); an overlapping run returns `skipped`.
+- **Batched** — one upsert per biller, de-duplicated by plan id.
+- **Delisting** — after a complete, non-empty write it deactivates that biller's plans
+  CoralPay no longer lists. A fetch error, empty list or any write/classification
+  error skips this, so an outage can never wipe the catalog.
+- **Identity safety** — a biller lookup error (e.g. two matching rows) skips the
+  biller; it never mints a new id. Vendor slugs must match `SAFE_SLUG_PATTERN`
+  before they are used in a PostgREST filter.
+- **Classification** — a fixed-price telco package with "recharge"/"topup" is airtime
+  only when it has no data marker (`1GB`, "data", "bundle"); the sync logs every
+  fixed-price package it classifies as airtime by keyword.
+
 Plan and biller IDs are **deterministic UUID v5** (`utils/uuid-utils.ts`) derived from
 `coralpay:package:{billerSlug}:{packageSlug}`, so re-running the sync is idempotent
 and existing cart items and orders keep pointing at the same rows. A package with
@@ -258,13 +322,19 @@ and existing cart items and orders keep pointing at the same rows. A package wit
 
 Serving routes are DB-first (`/api/billers`, `/api/subscription-plans?biller=`), all
 going through `transformPlan()` in `utils/plan-helpers.ts`, which deliberately
-**omits `metadata`** so internal vendor config never reaches the client.
+**omits `metadata`** so internal vendor config never reaches the client. Both only
+serve active rows (there is no public `is_active` parameter). `biller` must match
+`SAFE_SLUG_PATTERN` (slug or UUID) or the request is a 400; an unknown `category`
+returns `[]` and is never cached, so query values can't create unbounded cache keys.
 
 Logos are attached server-side from `utils/biller-logos.ts`.
 
 `POST /api/customer-enquiry` is the DB-first customer lookup: it loads the plan from
-`subscription_plans`, honours `billers.skip_validation`, and calls CoralPay
-`customerLookup` (cached 10m). Authenticated.
+`subscription_plans`, rejects an inactive biller (400, no vendor call), honours
+`billers.skip_validation`, and calls CoralPay `customerLookup`. Authenticated and
+limited to 10/min. Successful lookups are cached 10m keyed by biller + product +
+customer; vendor error responses are never cached. Logs carry the plan id and
+response code only — never the customer payload (PII).
 
 The old per-category routes (`/api/airtime`, `/api/data`, …) and the CoralPay
 biller/package/enquiry proxies were **retired** (PR #10), and `/api/coral-pay/` no
@@ -298,6 +368,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 pnpm dev            # Nuxt dev server
 pnpm lint           # eslint (antfu config, stylistic on)
 pnpm typecheck      # vue-tsc
+pnpm test           # node:test — taxonomy + checkout pricing (server/tests/); also run in CI
 pnpm db:types       # regenerate types/supabase-schema.ts from the linked project
 ```
 

@@ -5,16 +5,21 @@ import { apiResponse } from '#server/utils/api-response'
 import { verifyAuthToken } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
+import { debitRovelsubUserWallet } from '#server/utils/wallet'
 
 // Validation Schema
 const subscribeSchema = z.object({
   subscriptionPlanId: z.uuid({ error: 'Invalid subscription plan ID' }),
   targetIdentifier: z.string().min(1, { error: 'Target identifier is required' }),
   idempotencyKey: z.uuid({ error: 'Idempotency key must be a valid UUID' }),
+  // Only meaningful for variable-price plans; for fixed-price plans it must equal
+  // the plan price or be omitted. Enforced by resolveCheckoutAmount in the wallet service.
   amount: z
     .number()
-    .min(50, { error: 'Subscription amount must be at least 50 NGN' })
+    .positive({ error: 'Amount must be greater than zero' })
     .optional(),
+  // Set when the customer confirms buying again while an identical order is still pending
+  confirmDuplicate: z.boolean().optional(),
 })
 
 // Handler
@@ -34,51 +39,27 @@ export default defineEventHandler(async (event) => {
 
     const adminSupabase = createAdminSupabaseClient()
 
-    // Call the PL/pgSQL function via Supabase RPC
-    const { data: rpcResult, error: rpcError } = await adminSupabase.rpc(
-      'process_subscription_debit',
-      {
-        p_user_id: userId,
-        p_plan_id: payload.subscriptionPlanId,
-        p_idempotency_key: payload.idempotencyKey,
-        p_target: payload.targetIdentifier,
-        p_amount: payload.amount,
-      },
+    // Same service as /api/checkout: the authoritative amount (plan price for
+    // fixed plans, validated customer amount for variable plans) is resolved
+    // BEFORE the debit RPC, and replayed keys are checked against the original order.
+    const result = await debitRovelsubUserWallet(
+      adminSupabase,
+      userId,
+      payload.subscriptionPlanId,
+      payload.idempotencyKey,
+      payload.targetIdentifier,
+      payload.amount,
+      { allowDuplicatePending: payload.confirmDuplicate === true },
     )
 
-    if (rpcError) {
-      const msg = rpcError.message || ''
-      if (msg.includes('Insufficient balance')) {
-        return apiResponse.error('Insufficient wallet balance for this subscription', 400)
-      }
-      if (msg.includes('not found')) {
-        return apiResponse.error(msg, 404)
-      }
-      if (msg.includes('not active')) {
-        return apiResponse.error(msg, 400)
-      }
-
-      return apiResponse.error('Failed to process subscription checkout', 500)
+    if (!result.success) {
+      event.node.res.statusCode = result.statusCode || 400
+      return result
     }
 
-    const orderResult = rpcResult as Record<string, unknown>
-    const rpcAmount = Number(orderResult.amount || 0)
-
-    let finalAmount = rpcAmount
-    if (rpcAmount === 0) {
-      if (payload.amount === undefined || payload.amount === null) {
-        return apiResponse.error(
-          'An amount is required for variable-price subscription plans (minimum 50 NGN)',
-          400,
-        )
-      }
-      finalAmount = Math.round(payload.amount * 100) / 100
-      // Update order amount in DB for variable plans
-      await adminSupabase
-        .from('orders')
-        .update({ amount: finalAmount })
-        .eq('id', orderResult.order_id as string)
-    }
+    const orderResult = result.data as Record<string, unknown>
+    // The one amount used for the debit, the order, fulfillment and the response
+    const finalAmount = Number(orderResult.validated_amount)
 
     // If this was a duplicate idempotency key, return the existing order
     if (orderResult.already_processed) {

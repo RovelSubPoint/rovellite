@@ -105,12 +105,40 @@ export async function invalidateCacheByPrefix(prefix: string): Promise<void> {
   }
 }
 
+/**
+ * Best-effort lock on the cache storage, used to stop overlapping runs of a
+ * long task (e.g. nightly sync vs a manual admin sync). It is check-then-set,
+ * not atomic, so it narrows the race window rather than closing it.
+ * Returns true when the lock was taken. Storage failures fail open (true) so
+ * a broken cache never blocks the task.
+ */
+export async function acquireLock(key: string, ttlSeconds: number): Promise<boolean> {
+  try {
+    const storage = getCacheStorage()
+    if (await storage.hasItem(key)) {
+      return false
+    }
+    await storage.setItem(key, new Date().toISOString(), { ttl: ttlSeconds })
+    return true
+  }
+  catch (error) {
+    console.warn('[redis-cache] Lock acquire error, proceeding without lock:', (error as Error).message)
+    return true
+  }
+}
+
+/** Releases a lock taken with `acquireLock`. */
+export async function releaseLock(key: string): Promise<void> {
+  await invalidateCache(key)
+}
+
 // Domain-Specific Cache Keys
 export const cacheKeys = {
   billerGroupById: (id: string | number) => `${PREFIX.BILLER_GROUP_ID}:${id}`,
   packagesBySlug: (slug: string) => `${PREFIX.PACKAGES_SLUG}:${slug}`,
-  customerLookup: (billerSlug: string, customerId: string | number) =>
-    `${PREFIX.CUSTOMER_LOOKUP}:${billerSlug}:${customerId}`,
+  // productName is part of the key: two plans of one biller can return different lookups
+  customerLookup: (billerSlug: string, customerId: string | number, productName = '') =>
+    `${PREFIX.CUSTOMER_LOOKUP}:${billerSlug}:${productName}:${customerId}`,
   billers: (queryStr: string) => `billers:${queryStr}`,
   subscriptionPlans: (queryStr: string) => `subscription-plans:${queryStr}`,
   cartValidation: (planId: string, targetIdentifier: string, amount?: number) =>

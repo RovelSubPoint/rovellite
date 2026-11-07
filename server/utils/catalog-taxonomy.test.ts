@@ -3,7 +3,9 @@ import {
   classifyProductType,
   getCatalogItemByPublicSlug,
   getCatalogItemByVendorSlug,
+  isKeywordAirtime,
   resolveCategory,
+  SAFE_SLUG_PATTERN,
   selectPrimaryAirtimePlan,
 } from './catalog-taxonomy.ts'
 
@@ -69,6 +71,36 @@ assert.equal(
   classifyProductType('AIRTIME_AND_DATA', 'airtime_and_data', 'MTN_NIGERIA', { amount: 1000, slug: 'mtn-1gb-data', name: 'MTN 1GB Data 30 Days' }),
   'data',
 )
+// Airtime keyword + data marker on a fixed price -> data (must not be deactivated as an "extra" airtime plan)
+assert.equal(
+  classifyProductType('AIRTIME_AND_DATA', 'airtime_and_data', 'MTN_NIGERIA', { amount: 1000, slug: 'mtn-data-recharge-1gb', name: 'MTN Data Recharge 1GB' }),
+  'data',
+)
+assert.equal(
+  classifyProductType('AIRTIME_AND_DATA', 'airtime_and_data', 'AIRTEL_NIGERIA', { amount: 500, slug: 'airtel-topup-bundle', name: 'Airtel Topup Bundle' }),
+  'data',
+)
+assert.equal(
+  classifyProductType('AIRTIME_AND_DATA', 'airtime_and_data', 'GLO_NIGERIA', { amount: 2000, slug: 'glo-recharge-2.5gb', name: 'Glo Recharge 2.5 GB' }),
+  'data',
+)
+// Variable amount always airtime, even with a data marker
+assert.equal(
+  classifyProductType('AIRTIME_AND_DATA', 'airtime_and_data', 'MTN_NIGERIA', { amount: 0, slug: 'mtn-data-topup', name: 'MTN Data Topup' }),
+  'airtime',
+)
+
+// isKeywordAirtime flags fixed-price keyword airtime only
+assert.equal(isKeywordAirtime({ amount: 100, slug: 'glo-topup', name: 'Glo Recharge' }), true)
+assert.equal(isKeywordAirtime({ amount: 1000, slug: 'mtn-data-recharge-1gb', name: 'MTN Data Recharge 1GB' }), false)
+assert.equal(isKeywordAirtime({ amount: 0, slug: 'mtn-vtup', name: 'MTN Airtime' }), false)
+assert.equal(isKeywordAirtime({ amount: 1000, slug: 'mtn-1gb', name: 'MTN 1GB' }), false)
+
+// SAFE_SLUG_PATTERN
+for (const ok of ['MTN', 'mtn_nigeria', '9MOBILE_NIGERIA', 'ikeja-electric', 'a'.repeat(64)])
+  assert.ok(SAFE_SLUG_PATTERN.test(ok), `should accept ${ok}`)
+for (const bad of ['', 'MTN,slug.neq.x', 'a(b)', 'a.b', 'has space', 'a'.repeat(65)])
+  assert.ok(!SAFE_SLUG_PATTERN.test(bad), `should reject ${bad}`)
 
 // Select primary airtime plan
 const plan1 = { slug: 'mtn-data', name: 'Data bundle' }
