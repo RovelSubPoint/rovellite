@@ -368,7 +368,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 pnpm dev            # Nuxt dev server
 pnpm lint           # eslint (antfu config, stylistic on)
 pnpm typecheck      # vue-tsc
-pnpm test           # node:test — taxonomy + checkout pricing (server/tests/); also run in CI
+pnpm test           # node:test — taxonomy, checkout pricing, CoralPay service (server/tests/); also run in CI
 pnpm db:types       # regenerate types/supabase-schema.ts from the linked project
 ```
 
