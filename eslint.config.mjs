@@ -6,7 +6,7 @@ export default withNuxt(
   // Your custom configs here
   antfu({
     // ignores: ['.agent/**'],
-    ignores: ['.nuxt/**', 'dist/**', 'node_modules/**', 'public/**', 'coverage/**', '.output/**', '.agents/**'],
+    ignores: ['.nuxt/**', 'dist/**', 'node_modules/**', 'public/**', 'coverage/**', '.output/**', '.agents/**', 'server/database/migrations/meta/**'],
   }),
 
 )

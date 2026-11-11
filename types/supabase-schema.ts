@@ -39,6 +39,60 @@ export interface Database {
   }
   public: {
     Tables: {
+      audit_biller_snapshot: {
+        Row: {
+          category: string | null
+          id: string | null
+          is_active: boolean | null
+          slug: string | null
+          vendor_slug: string | null
+        }
+        Insert: {
+          category?: string | null
+          id?: string | null
+          is_active?: boolean | null
+          slug?: string | null
+          vendor_slug?: string | null
+        }
+        Update: {
+          category?: string | null
+          id?: string | null
+          is_active?: boolean | null
+          slug?: string | null
+          vendor_slug?: string | null
+        }
+        Relationships: []
+      }
+      audit_plan_snapshot: {
+        Row: {
+          biller_id: string | null
+          id: string | null
+          is_active: boolean | null
+          metadata: Json | null
+          price: number | null
+          product_type: string | null
+          slug: string | null
+        }
+        Insert: {
+          biller_id?: string | null
+          id?: string | null
+          is_active?: boolean | null
+          metadata?: Json | null
+          price?: number | null
+          product_type?: string | null
+          slug?: string | null
+        }
+        Update: {
+          biller_id?: string | null
+          id?: string | null
+          is_active?: boolean | null
+          metadata?: Json | null
+          price?: number | null
+          product_type?: string | null
+          slug?: string | null
+        }
+        Relationships: []
+      }
       billers: {
         Row: {
           category: string

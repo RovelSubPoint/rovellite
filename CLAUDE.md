@@ -21,7 +21,7 @@ checkout → background task fulfills the order with CoralPay → refund on fail
 | `server/middleware/` | Global middleware, runs alphabetically: `01.auth-refresh` → `02.csrf` → `admin-guard` |
 | `server/plugins/` | `firebase-admin.ts` — initializes the Admin SDK once at Nitro boot |
 | `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `sync-coralpay-catalog.ts` |
-| `server/database/migrations/` | Hand-written SQL migrations (catalog tables, `product_type` CHECK constraint) |
+| `server/database/` | `schema.ts` (Drizzle, source of truth), `migrations/` (generated + custom SQL), `legacy/` (applied history) |
 | `shared/` | Zod schemas + types imported by **both** client and server |
 | `types/supabase-schema.ts` | Generated DB types (`pnpm db:types`). Never hand-edit |
 
@@ -113,12 +113,26 @@ code reaches the client. Follow whichever the neighbouring file uses.
 ## 🗃️ Database
 
 Supabase Postgres, accessed via `createAdminSupabaseClient()` (service role, no
-session persistence). Drizzle is installed and `db:generate`/`db:migrate` scripts
-exist, and `utils/drizzle.ts` builds a client from `DATABASE_URL`, but
-`server/database/schema.ts` is absent and nothing imports `db` — **Drizzle is
-currently unused**; all access goes through the Supabase client and RPCs. Schema
-changes live as plain SQL in `server/database/migrations/` (`0001`–`0004`; `0004`
-makes `product_type` NOT NULL and must be applied after a full catalog sync).
+session persistence). All queries go through the Supabase client and RPCs;
+nothing imports the Drizzle client in `utils/drizzle.ts`.
+
+**Schema changes — Drizzle owns the schema history. Never edit the DB in the
+Supabase console.** `server/database/schema.ts` is the source of truth for tables;
+migrations live in `server/database/migrations/` (Drizzle journal).
+`0000_baseline.sql` is a schema dump of the live DB (incl. RPCs). The old
+hand-written `0001`–`0005` (already applied via the console) are kept in
+`server/database/legacy/` for history only.
+
+1. Edit `schema.ts` (tables, columns, indexes, enums) → `pnpm db:generate`, review the SQL.
+   For functions/RPCs/backfills: `pnpm db:new-sql -- --name=<name>` and write the SQL.
+2. `pnpm db:migrate:local` (Postgres.app, `rovellite_dev`; `pnpm db:local:reset` rebuilds it).
+3. `pnpm db:sync` — migrate `DATABASE_URL` (staging) + regenerate `types/supabase-schema.ts`.
+4. Commit schema + migration + types together. Prod: `DATABASE_URL=<prod> pnpm db:migrate`.
+
+Rules: never edit a migration once it is applied anywhere (fix forward with a new
+one); never `drizzle-kit push` to a shared DB; `DATABASE_URL` must be the direct/session
+connection (5432), not the pooler. `pnpm db:baseline` runs once per pre-existing DB to
+record the baseline as applied.
 
 **Tables:** `profiles`, `wallets`, `virtual_accounts`, `bvn_verifications`,
 `transactions`, `billers`, `subscription_plans`, `carts`, `cart_items`, `orders`,
@@ -397,7 +411,7 @@ config load), `CORALPAY_USERNAME`, `CORALPAY_PASSWORD`, `PALMPAY_APP_ID`,
 `PALMPAY_BASE_URL`, `PALMPAY_PRIVATE_KEY`, `PALMPAY_PUBLIC_KEY`, `EASEID_BASE_URL`,
 `PAYSTACK_SECRET_KEY`, `NUXT_SITE_URL` (CSRF), `CLOUDINARY_CLOUD_NAME`,
 `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (avatars), optional `REDIS_URL`,
-`DATABASE_URL` (only read by the unused Drizzle client).
+`DATABASE_URL` (Drizzle migrations; direct/session connection).
 
 Public: the `FIREBASE_*` web config, `SUPABASE_URL`, `SUPABASE_KEY` (anon).
 

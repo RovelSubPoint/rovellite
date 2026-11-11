@@ -46,7 +46,7 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
       return // Prevent navigation until verified
     }
 
-    await store.fetchProfile(firebaseUser.uid, firebaseUser.email)
+    await store.fetchProfile()
 
     toast.add({
       title: 'Welcome Back',
