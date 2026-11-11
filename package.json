@@ -11,8 +11,12 @@
     "lint": "node --require ./polyfill.cjs ./node_modules/eslint/bin/eslint.js .",
     "lint:fix": "node --require ./polyfill.cjs ./node_modules/eslint/bin/eslint.js . --fix",
     "db:generate": "drizzle-kit generate --config ./server/database/drizzle.config.ts",
+    "db:new-sql": "drizzle-kit generate --custom --config ./server/database/drizzle.config.ts",
     "db:migrate": "drizzle-kit migrate --config ./server/database/drizzle.config.ts",
-    "db:push": "drizzle-kit push --config ./server/database/drizzle.config",
+    "db:migrate:local": "DATABASE_URL=postgresql://localhost:5432/rovellite_dev drizzle-kit migrate --config ./server/database/drizzle.config.ts",
+    "db:local:reset": "dropdb --if-exists rovellite_dev && createdb rovellite_dev && psql -q -v ON_ERROR_STOP=1 -d rovellite_dev -f server/database/local-bootstrap.sql && pnpm db:migrate:local",
+    "db:baseline": "node --no-warnings --experimental-strip-types server/database/mark-baseline.ts",
+    "db:sync": "pnpm db:migrate && pnpm db:types",
     "typecheck": "nuxt typecheck",
     "test": "node --no-warnings --experimental-transform-types --import ./server/tests/register.mjs --test server/utils/catalog-taxonomy.test.ts server/tests/checkout-pricing.test.ts server/tests/coralpay-service.test.ts",
     "db:types": "supabase gen types typescript --linked > types/supabase-schema.ts"
