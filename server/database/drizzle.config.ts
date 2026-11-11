@@ -18,8 +18,10 @@ export default defineConfig({
   out: './server/database/migrations',
   // Only our tables; Supabase-managed schemas (auth, storage, ...) are never touched
   schemaFilter: ['public'],
+  // Own table name: staging's default drizzle.__drizzle_migrations holds an
+  // unrelated 2025 row from an earlier prototype. Must match mark-baseline.ts.
   migrations: {
-    table: '__drizzle_migrations',
+    table: 'rovel_sub_point_migration',
     schema: 'drizzle',
   },
   dbCredentials: {

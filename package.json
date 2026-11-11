@@ -19,7 +19,7 @@
     "db:sync": "pnpm db:migrate && pnpm db:types",
     "typecheck": "nuxt typecheck",
     "test": "node --no-warnings --experimental-transform-types --import ./server/tests/register.mjs --test server/utils/catalog-taxonomy.test.ts server/tests/checkout-pricing.test.ts server/tests/coralpay-service.test.ts",
-    "db:types": "supabase gen types typescript --linked > types/supabase-schema.ts"
+    "db:types": "supabase gen types typescript --linked > types/supabase-schema.ts && node --require ./polyfill.cjs ./node_modules/eslint/bin/eslint.js --fix types/supabase-schema.ts"
   },
   "dependencies": {
     "@iconify-json/lucide": "^1.2.98",

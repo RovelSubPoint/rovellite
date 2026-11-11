@@ -31,15 +31,15 @@ const sql = postgres(process.env.DATABASE_URL, { prepare: false, max: 1, onnotic
 async function main(entry: { tag: string, when: number }) {
   try {
     await sql`CREATE SCHEMA IF NOT EXISTS drizzle`
-    await sql`CREATE TABLE IF NOT EXISTS drizzle.__drizzle_migrations (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)`
-    const [row] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM drizzle.__drizzle_migrations`
+    await sql`CREATE TABLE IF NOT EXISTS drizzle.rovel_sub_point_migration (id SERIAL PRIMARY KEY, hash text NOT NULL, created_at bigint)`
+    const [row] = await sql<{ count: number }[]>`SELECT count(*)::int AS count FROM drizzle.rovel_sub_point_migration`
     const count = row?.count ?? 0
     if (count > 0) {
-      console.error(`Refusing: drizzle.__drizzle_migrations already has ${count} row(s).`)
+      console.error(`Refusing: drizzle.rovel_sub_point_migration already has ${count} row(s).`)
       process.exitCode = 1
       return
     }
-    await sql`INSERT INTO drizzle.__drizzle_migrations (hash, created_at) VALUES (${hash}, ${entry.when})`
+    await sql`INSERT INTO drizzle.rovel_sub_point_migration (hash, created_at) VALUES (${hash}, ${entry.when})`
     console.warn(`Marked ${entry.tag} as applied (created_at ${entry.when}).`)
   }
   finally {
