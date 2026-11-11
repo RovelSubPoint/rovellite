@@ -26,8 +26,8 @@ export const profiles = pgTable('profiles', {
   index('idx_profiles_user_id').using('btree', table.userId.asc().nullsLast().op('text_ops')),
   unique('profiles_email_key').on(table.email),
   unique('profiles_invite_code_key').on(table.inviteCode),
-  pgPolicy('Anon read own profile', { as: 'permissive', for: 'select', to: ['public'], using: sql`((user_id = ''::text) OR true)` }),
-  pgPolicy('Anon insert own profile', { as: 'permissive', for: 'insert', to: ['public'] }),
+  // No policies: RLS denies anon/authenticated entirely. All access is server-side
+  // with the service role (bypasses RLS); the browser reads via GET /api/auth/user.
   // Regex backslashes are doubled: in a template literal `\.` would silently become `.`
   check('email_format_check', sql`email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$'::text`),
   check('full_name_requirements', sql`(char_length(full_name) >= 6) AND (char_length(full_name) <= 50) AND (full_name ~ '^[a-z\\s\\-]+$'::text)`),

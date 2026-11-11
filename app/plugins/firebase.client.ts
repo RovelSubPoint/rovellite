@@ -23,7 +23,7 @@ export default defineNuxtPlugin(() => {
     if (firebaseUser) {
       // Fetch or refresh profile if missing
       if (!profileStore.getProfile().value) {
-        await profileStore.fetchProfile(firebaseUser.uid, firebaseUser.email)
+        await profileStore.fetchProfile()
       }
 
       // Only perform auto-redirection on initial startup/persistence load
