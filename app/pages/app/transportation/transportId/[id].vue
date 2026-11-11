@@ -3,7 +3,7 @@ import type { Package } from '@@/shared/types/biller-types'
 import type { FormSubmitEvent } from '@nuxt/ui'
 import { z } from 'zod'
 
-const cartStore = useCartStore()
+// const cartStore = useCartStore()
 const route = useRoute()
 const toast = useToast()
 const { getUser } = useAuth()
@@ -71,9 +71,9 @@ const selectPlan = computed(() => {
   })) ?? []
 })
 
-const selectedPlan = computed(() =>
-  (transportDetail.value?.platformResponse as Package[] | undefined)?.find(p => p.name === state.plan),
-)
+// const selectedPlan = computed(() =>
+//  (transportDetail.value?.platformResponse as Package[] | undefined)?.find(p => p.name === state.plan),
+// )
 
 // function cart() {
 //   cartStore.addToCart({
