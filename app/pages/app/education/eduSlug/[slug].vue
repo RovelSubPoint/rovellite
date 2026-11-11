@@ -71,9 +71,9 @@ const selectPlan = computed(() => {
   })) ?? []
 })
 
-// const selectedPlan = computed(() =>
-//  (eduSlug.value?.platformResponse as Package[] | undefined)?.find(p => p.name === state.plan),
-// )
+const selectedPlan = computed(() =>
+  (eduSlug.value?.platformResponse as Package[] | undefined)?.find(p => p.name === state.plan),
+)
 
 // function cart() {
 //   cartStore.addToCart({
