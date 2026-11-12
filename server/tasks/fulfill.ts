@@ -204,8 +204,8 @@ async function fulfillCoralPay(
 
   // Fetch User Profile
   const { data: profile, error: profileError } = await supabase
-    .from('profiles')
-    .select('phone, full_name, email')
+    .from('users')
+    .select('phone_number, full_name, email')
     .eq('user_id', userId)
     .single()
 
@@ -213,7 +213,7 @@ async function fulfillCoralPay(
     throw new Error(`User profile not found for userId: ${userId}`)
   }
 
-  if (!profile.phone || !profile.email) {
+  if (!profile.phone_number || !profile.email) {
     throw new Error(`User profile for ${userId} is missing required phone or email for vendor dispatch`)
   }
 
@@ -224,7 +224,7 @@ async function fulfillCoralPay(
     channel: 'WEB' as const,
     amount,
     customerName: profile.full_name || 'Unknown Customer',
-    phoneNumber: profile.phone,
+    phoneNumber: profile.phone_number,
     email: profile.email,
   }
 

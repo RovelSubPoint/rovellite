@@ -306,7 +306,7 @@ export async function getRovelsubUserWallet(supabase: SupabaseClient<Database>, 
       .from('wallets')
       .select(`
         *,
-        profiles(full_name, email, avatar_url, status, verified)
+        profiles:users(full_name, email, avatar_url, status, verified)
       `)
       .eq('user_id', validatedUserId)
       .single()

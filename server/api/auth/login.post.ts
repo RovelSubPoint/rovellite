@@ -23,7 +23,7 @@ export default defineEventHandler(async (event) => {
 
     // Check if user profile exists
     const { data: profile, error: profileError } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .select('*')
       .eq('user_id', decodedToken.uid)
       .single()
@@ -36,7 +36,7 @@ export default defineEventHandler(async (event) => {
     // If the token says verified, but DB is false (e.g., verified on phone, logging in on desktop)
     if (!profile.verified && decodedToken.email_verified) {
       const { error: syncError } = await adminSupabase
-        .from('profiles')
+        .from('users')
         .update({ verified: true })
         .eq('user_id', decodedToken.uid)
 

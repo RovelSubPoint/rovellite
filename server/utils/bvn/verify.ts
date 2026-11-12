@@ -17,7 +17,7 @@ export async function verifyBvn(
   try {
     // Fetch user profile
     const { data: profile, error: profileError } = await supabase
-      .from('profiles')
+      .from('users')
       .select('full_name')
       .eq('user_id', userId)
       .single()

@@ -33,8 +33,8 @@ export default defineEventHandler(async (event) => {
       .from('virtual_accounts')
       .select(`
         *,
-        profiles (
-          full_name, email, avatar_url, phone
+        profiles:users (
+          full_name, email, avatar_url, phone_number
         )
       `)
       .eq('user_id', validatedUserId)

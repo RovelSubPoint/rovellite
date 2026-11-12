@@ -39,7 +39,7 @@ export default defineEventHandler(async (event) => {
       p_location: body.location,
       p_role: 'user',
       p_verified: false,
-      p_used_invite_code: body.referralCode || null,
+      p_used_invite_code: body.referralCode || undefined,
       p_invite_code: inviteCode,
       p_wallet_balance: 0,
       p_wallet_currency: 'NGN',

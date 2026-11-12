@@ -17,9 +17,9 @@ export async function createVirtualAccount(supabase: SupabaseClient<Database>, i
   }
 
   try {
-    // Fetch user data from profiles table
+    // Fetch user data from users table
     const { data: profile, error: profileError } = await supabase
-      .from('profiles')
+      .from('users')
       .select('full_name, email')
       .eq('user_id', userId)
       .single()

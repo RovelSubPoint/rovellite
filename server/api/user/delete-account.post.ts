@@ -28,7 +28,7 @@ export default defineEventHandler(async (event) => {
 
     // 1. Soft-delete the profile — audit trail is preserved
     const { error: updateError } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .update({ status: 'blocked', updated_at: new Date().toISOString() })
       .eq('user_id', userId)
 

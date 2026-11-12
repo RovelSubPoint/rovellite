@@ -20,7 +20,7 @@ export default defineEventHandler(async (event) => {
 
     // The default avatar is derived from the user's name, so read it first
     const { data: profile, error: profileError } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .select('full_name')
       .eq('user_id', userId)
       .single()
@@ -32,7 +32,7 @@ export default defineEventHandler(async (event) => {
     const avatarUrl = getDefaultAvatarUrl(profile.full_name)
 
     const { error: updateError } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .update({ avatar_url: avatarUrl, updated_at: new Date().toISOString() })
       .eq('user_id', userId)
 

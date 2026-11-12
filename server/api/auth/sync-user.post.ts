@@ -39,7 +39,7 @@ export default defineEventHandler(async (event) => {
     const rawBody = await readBody(event)
     const body = syncUserSchema.parse(rawBody || {})
 
-    // Upsert into Supabase profiles table
+    // Create the users row + wallet
     const { data: profile, error: rpcError } = await adminSupabase.rpc('sync_profile_with_wallet', {
       p_user_id: decodedToken.uid,
       p_email: decodedToken.email!,

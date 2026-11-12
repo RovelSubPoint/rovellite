@@ -15,6 +15,27 @@
       "when": 1794413120000,
       "tag": "0001_profiles_drop_public_policies",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1794442077899,
+      "tag": "0002_rename_profiles_to_users",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1794442125093,
+      "tag": "0003_users_rename_functions",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1794444422293,
+      "tag": "0004_neutralize_handle_new_user",
+      "breakpoints": true
     }
   ]
 }
