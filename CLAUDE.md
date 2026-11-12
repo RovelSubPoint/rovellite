@@ -20,7 +20,7 @@ checkout → background task fulfills the order with CoralPay → refund on fail
 | `server/utils/` | Service layer. All DB, vendor and crypto logic lives here |
 | `server/middleware/` | Global middleware, runs alphabetically: `01.auth-refresh` → `02.csrf` → `admin-guard` |
 | `server/plugins/` | `firebase-admin.ts` — initializes the Admin SDK once at Nitro boot |
-| `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `sync-coralpay-catalog.ts` |
+| `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `reconcile-vendor-orders.ts`, `sync-coralpay-catalog.ts` |
 | `server/database/` | `schema.ts` (Drizzle, source of truth), `migrations/` (generated + custom SQL), `legacy/` (applied history) |
 | `shared/` | Zod schemas + types imported by **both** client and server |
 | `types/supabase-schema.ts` | Generated DB types (`pnpm db:types`). Never hand-edit |
@@ -81,7 +81,7 @@ ban 300s; tighter per-route caps on login (5), signup (3), forgot-password (3),
 BVN verify (3), checkout (20), virtual-account/* (20), PalmPay webhook (50),
 user/avatar (10), user/change-password (5), user/delete-account (3),
 customer-enquiry (10), admin/coral-pay/process-payment (5), admin/coral-pay/payment-lookup (20),
-admin/virtual-account/query-one (20).
+admin/virtual-account/query-one (20), admin/reconcile-orders (5).
 
 Webhook signatures: PalmPay uses RSA-SHA1 over an MD5 digest of sorted params
 (`utils/palmpay/sign.ts`); `utils/crypto.ts` holds an HMAC-SHA256 verifier with
@@ -194,6 +194,24 @@ order, transaction row, CoralPay request and response. Money is compared in inte
 kobo (`toKobo`). The RPC charges `p_amount` when given, so a client amount must never
 reach it unvalidated.
 
+**Recipient rule — `utils/checkout-recipient.ts`.** `resolveCheckoutTarget()` runs
+next to the pricing rule, before the RPC. Plans whose biller is `category = 'telco'`
+(airtime/data on MTN/Airtel/Glo/9mobile) need a Nigerian mobile number in any
+common format, normalised to local `0803xxxxxxx` (`normalizeNgMobile` in
+`shared/validations/phone.ts`, which also holds signup's `+234` cleanup); anything
+else is a 400 and nothing is charged. Other plans (ISP account ids, meters,
+smartcards) pass through trimmed. The normalised value is stored on the order,
+returned as `validated_target`, and is what the routes fulfil to.
+
+**Network prefix hint — soft, never blocks.** Numbers are ported between networks
+and keep their prefix, so a prefix that belongs to another telco than the plan's
+biller (`billers.slug` MTN/AIRTEL/GLO/9MOBILE) is only a hint:
+`checkoutNetworkWarning()` returns it as `networkWarning` (single plan) /
+`networkWarnings[]` (cart) in the checkout response and logs
+`checkout.network_prefix_mismatch` (prefix only, no full number). The prefix table
+and `networkPrefixMismatch()` live in `shared/validations/phone.ts` so the
+frontend shows the same warning **before** submit; unlisted prefixes give no hint.
+
 Both paths:
 
 1. Validate with Zod (`.refine()` enforces the either/or and the conditional requirements).
@@ -235,22 +253,36 @@ always computed fresh so a cached entry can't hand back a stale expiry).
 
 ## 📦 Fulfillment — `server/tasks/fulfill.ts`
 
-Not a stub. Real CoralPay dispatch with ISO 8583 handling.
+Not a stub. Real CoralPay dispatch with ISO 8583 handling. Business and vendor
+logic are split:
+
+- `server/tasks/fulfill.ts` — orchestrator: orders, refunds. Provider-agnostic.
+- `server/utils/fulfillment/` — `types.ts` (the `VendorAdapter` / `VendResult`
+  contract), `providers.ts` (adapters + `VENDOR_ADAPTERS` registry; the CoralPay
+  adapter reads the plan's package and the user's contact), `order-state.ts`
+  (`applyVendResult`, refund, vendor hooks), `reconcile.ts` (pending-order requery).
+- `server/utils/coralpay/vend.ts` — CoralPay vend flow: dispatch, requery, outcome.
+  Knows nothing about orders; reports every exchange through `VendHooks`.
 
 ```
-fulfillOrder(supabase, payload)
+fulfillOrder(supabase, payload)                       ← tasks/fulfill.ts
   ├─ guard: order already COMPLETED/FAILED → return
-  ├─ CORALPAY → fulfillCoralPay()
-  │    ├─ read plan metadata.coralpay.packageSlug (throws if missing)
-  │    ├─ read users row (phone_number + email required by the vendor)
-  │    ├─ save vendor_request, POST /transactions/process-payment
-  │    │    └─ throws CoralPayOutcomeUnknownError (timeout / network / HTTP) → POLL
-  │    └─ interpretResponse():
-  │         00            → COMPLETE → mark COMPLETED + vendor_tx_id + fulfillment_token
-  │         09/68/unknown → POLL     → pollUntilSettled(): payment-lookup at 10s, 20s, 40s, 80s
-  │         06/25/96      → FAIL     → throw VendorRejectedError
-  ├─ SOCHITEL → throws "not yet implemented" (deliberate: never fake a completion)
-  └─ catch → rollbackOrder() → reverse_subscription_debit RPC
+  ├─ VENDOR_ADAPTERS[serviceProvider].vend(...)        ← fulfillment/providers.ts
+  │    CORALPAY: read metadata.coralpay.packageSlug (else packageId) + users row
+  │      (phone_number required; full_name / email optional — omitted when empty)
+  │      └─ vendCoralPay()                             ← coralpay/vend.ts
+  │           ├─ hooks.onRequest → vendor_request; POST /transactions/process-payment
+  │           │    └─ CoralPayOutcomeUnknownError (timeout / network / HTTP) → requery
+  │           └─ interpretResponse(response, paymentReference) — vendStatus + statusCode:
+  │                00 + CONFIRMED (+ same ref)          → SUCCESS
+  │                09/68/25/96, PENDING/AWAITING_…,
+  │                unknown, conflicting, ref mismatch   → requery payment-lookup at 10s, 20s, 40s, 80s
+  │                06 / FAILED (all signals agree)      → FAILED
+  │                requeries exhausted                  → PENDING
+  │    SOCHITEL: throws "not yet implemented" (deliberate: never fake a completion)
+  ├─ SUCCESS → COMPLETED + vendor_tx_id + fulfillment_token (a failed write is flagged, never refunded)
+  ├─ PENDING → flagged for reconciliation
+  └─ FAILED, or a throw before dispatch → rollbackOrder() → reverse_subscription_debit RPC
 ```
 
 **The rule that must not be broken:** when the vendor outcome is not definitely
@@ -260,16 +292,29 @@ vendor may still settle and the user would be paid twice. That covers polling
 exhausted, an unknown/empty response code, and any failure after
 `process-payment` was dispatched (`CoralPayOutcomeUnknownError`). Only errors
 before dispatch (bad payload, missing credentials) and a definite rejection
-(`VendorRejectedError`) reach rollback.
+(`VendResult.status === 'FAILED'`) reach rollback. A new vendor adapter must keep
+this rule: throw only before dispatch, otherwise return a `VendResult`.
 
 Every vendor interaction (payment reply, each lookup, or the transport error) is
 recorded in `orders.vendor_response` (`stage`, `attempt`, `responseCode`, `error`), so a
 pending order shows what CoralPay last said.
 
-While polling, only lookup code `06` is a definite failure: `25` means the
-record is not found *yet* and `96` means the lookup itself errored, so both keep
-polling. Network errors during polling are retried. Reconcile flagged orders
-with `GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
+Only `06` / `vendStatus: FAILED` is a definite failure, on the payment or a
+lookup. The doc says never reverse on `25` (not found *yet*) or `96` (system
+malfunction), so both keep polling like `09`/`68`. An envelope `00` whose
+`vendStatus` isn't `CONFIRMED`, or a reply echoing a different
+`paymentReference`, is not a success. Network errors during polling are retried.
+
+**Reconciliation** — `tasks/reconcile-vendor-orders.ts` →
+`fulfillment/reconcile.ts`: requeries (payment-lookup only, never a new vend)
+each `PENDING_FULFILLMENT` order that was dispatched (`vendor_request` set) and
+untouched for 15 min, oldest first, and applies the result through
+`fulfillment/order-state.ts` (the one place a `VendResult` becomes a status or a
+refund, shared with `fulfill.ts`). Still unsettled → `updated_at` bumped. Runs
+daily at 02:30 (Vercel Hobby allows only daily crons) and on demand via
+`POST /api/admin/reconcile-orders`. Inspect one order with
+`GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
+Both tasks use `utils/task-lock.ts` `runExclusive()` so runs never overlap.
 
 ---
 
@@ -277,7 +322,7 @@ with `GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
 
 **CoralPay** (`utils/coralpay-service.ts`) — the only place raw CoralPay HTTP is
 constructed. Basic auth from `CORALPAY_USERNAME`/`CORALPAY_PASSWORD`, base URL is
-currently the **sandbox** (`sandbox1.coralpay.com`). Vendor errors surface as 502
+`CORALPAY_BASE_URL`, defaulting to the **sandbox** (`sandbox1.coralpay.com`) when unset. Vendor errors surface as 502
 ("temporarily unavailable"). Billers, packages and customer lookups are cached;
 `processPayment` and `paymentLookup` never are — each call is financial.
 
@@ -383,6 +428,8 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 - `admin/coral-pay/payment-lookup` — CoralPay lookup by `paymentReference` (`ref_{orderId}`)
   or `transactionId`, for reconciling PENDING_FULFILLMENT orders. 20/min, audit-logged.
 - `admin/virtual-account/query-one` — raw PalmPay lookup of any account number. 20/min, audit-logged.
+- `admin/reconcile-orders` — runs the reconcile task now; returns the summary
+  (checked / completed / refunded / stillPending / errors). 5/min, audit-logged.
 - `utils/invite-code.ts` — `generateInviteCode(fullName)`, called by `auth/signup`.
 - `virtual-account/update` follows the ownership rule (looks up `virtual_accounts.user_id`, 403 unless owner/admin).
 - `utils/cart-service.ts` — cart persistence used by `cart/*`.
@@ -395,7 +442,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 pnpm dev            # Nuxt dev server
 pnpm lint           # eslint (antfu config, stylistic on)
 pnpm typecheck      # vue-tsc
-pnpm test           # node:test — taxonomy, checkout pricing, CoralPay service (server/tests/); also run in CI
+pnpm test           # node:test — taxonomy, checkout pricing, CoralPay service, fulfillment (server/tests/); also run in CI
 pnpm db:types       # regenerate types/supabase-schema.ts from the linked project (formatted)
 pnpm db:generate    # schema.ts change → new SQL migration in server/database/migrations/
 pnpm db:new-sql --name=x  # empty migration for RPCs / functions / backfills
@@ -429,6 +476,7 @@ config load), `CORALPAY_USERNAME`, `CORALPAY_PASSWORD`, `PALMPAY_APP_ID`,
 `PALMPAY_BASE_URL`, `PALMPAY_PRIVATE_KEY`, `PALMPAY_PUBLIC_KEY`, `EASEID_BASE_URL`,
 `PAYSTACK_SECRET_KEY`, `NUXT_SITE_URL` (CSRF), `CLOUDINARY_CLOUD_NAME`,
 `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (avatars), optional `REDIS_URL`,
+optional `CORALPAY_BASE_URL` (unset → CoralPay sandbox; set the prod URL at go-live),
 `DATABASE_URL` (Drizzle migrations; direct/session connection).
 
 Public: the `FIREBASE_*` web config, `SUPABASE_URL`, `SUPABASE_KEY` (anon).

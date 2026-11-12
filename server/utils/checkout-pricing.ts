@@ -34,6 +34,10 @@ export interface CheckoutPlan {
   price: number
   isVariableAmount: boolean
   isActive: boolean
+  /** billers.category — 'telco' plans are bought for a phone number (see checkout-recipient.ts) */
+  billerCategory: string | null
+  /** billers.slug — for telcos the network (MTN, AIRTEL, GLO, 9MOBILE) */
+  billerSlug: string | null
 }
 
 /**
@@ -104,7 +108,7 @@ export async function loadCheckoutPlans(
 
   const { data, error } = await supabase
     .from('subscription_plans')
-    .select('id, name, price, is_active, metadata')
+    .select('id, name, price, is_active, metadata, billers(category, slug)')
     .in('id', uniqueIds)
 
   if (error) {
@@ -137,6 +141,8 @@ export async function loadCheckoutPlans(
       price,
       isVariableAmount: isVariableAmountPlan(price, (row.metadata ?? {}) as PlanMetadata),
       isActive: row.is_active,
+      billerCategory: row.billers?.category ?? null,
+      billerSlug: row.billers?.slug ?? null,
     })
   }
 

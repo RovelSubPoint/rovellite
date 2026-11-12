@@ -2,20 +2,22 @@
 // Fully typed interfaces for CoralPay ISO 8583 response codes,
 // API request/response payloads, and domain models.
 //
+import type { z } from 'zod'
+import type { coralPayProcessPaymentPayloadSchema } from '#shared/validations/coralpay.schema'
 
 // ISO 8583 Response Codes
 
 /** CoralPay ISO 8583 response codes */
 export type CoralPayResponseCode = '00' | '09' | '68' | '06' | '25' | '96'
 
-/** Human-readable meaning for each response code */
+/** Human-readable meaning for each response code (VAS API v1.9.3 appendix) */
 export const CORALPAY_RESPONSE_CODES = {
   '00': 'SUCCESS',
   '09': 'PENDING',
   '68': 'PENDING',
   '06': 'FAILED',
-  '25': 'CUSTOMER_NOT_FOUND',
-  '96': 'SYSTEM_ERROR',
+  '25': 'NOT_FOUND',
+  '96': 'SYSTEM_MALFUNCTION',
 } as const
 
 export type CoralPayResponseStatus = typeof CORALPAY_RESPONSE_CODES[CoralPayResponseCode]
@@ -25,9 +27,13 @@ export function isPendingCode(code: string): boolean {
   return code === '09' || code === '68'
 }
 
-/** Whether a response code indicates a terminal failure */
+/**
+ * Whether a response code is a definite vend failure. Only 06: the doc says not
+ * to reverse funds on 25 (not found) or 96 (system malfunction) — the vend may
+ * still settle, so those are requeried like a pending code.
+ */
 export function isFailureCode(code: string): boolean {
-  return code === '06' || code === '25' || code === '96'
+  return code === '06'
 }
 
 /** Whether a response code indicates success */
@@ -115,24 +121,28 @@ export type CoralPayCustomerLookupResponse = CoralPayBaseResponse<CoralPayCustom
 
 // Process Payment
 
-/** Payload for process-payment POST request */
-export interface CoralPayProcessPaymentPayload {
-  paymentReference: string
-  customerId: string | number
-  packageSlug: string
-  channel: 'WEB' | 'MOBILE' | 'USSD' | 'POS'
-  amount: number
-  customerName: string
-  phoneNumber: string
-  email: string
+/** Payload for process-payment POST request — inferred from its Zod schema (single source of truth) */
+export type CoralPayProcessPaymentPayload = z.input<typeof coralPayProcessPaymentPayloadSchema>
+
+/** Vend statuses (VAS API v1.9.3 appendix) */
+export type CoralPayVendStatus = 'CONFIRMED' | 'PENDING' | 'FAILED' | 'AWAITING_SERVICE_PROVIDER'
+
+/** Vended token, returned for some billers (e.g. Discos) */
+export interface CoralPayTokenData {
+  stdToken?: { value?: string, [key: string]: unknown }
+  [key: string]: unknown
 }
 
-/** Transaction data from a successful payment response */
+/** `responseData` of a vend (process-payment) or vend enquiry (payment-lookup) */
 export interface CoralPayTransactionData {
+  paymentReference?: string
   transactionId?: string
+  vendStatus?: CoralPayVendStatus | (string & {})
   statusCode?: string
-  token?: string
-  rechargeToken?: string
+  packageName?: string
+  narration?: string
+  amount?: number
+  tokenData?: CoralPayTokenData
   customerMessage?: string
   [key: string]: unknown
 }

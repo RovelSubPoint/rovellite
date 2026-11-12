@@ -17,7 +17,7 @@ import type {
 } from '#shared/types/coralpay'
 import Buffer from 'node:buffer'
 import { createError } from 'h3'
-import { isFailureCode, isPendingCode, isSuccessCode } from '#shared/types/coralpay'
+import { isFailureCode, isSuccessCode } from '#shared/types/coralpay'
 import {
   coralPayCustomerLookupPayloadSchema,
   coralPayPaymentLookupQuerySchema,
@@ -42,8 +42,12 @@ export class CoralPayOutcomeUnknownError extends Error {
 
 // Configuration
 
+/** VAS API sandbox — the doc's base URL, for integration testing only */
+const CORALPAY_SANDBOX_BASE_URL = 'https://sandbox1.coralpay.com/coralpay-vas/api'
+const TRAILING_SLASHES = /\/+$/
+
 function getCoralPayConfig() {
-  const { CORALPAY_USERNAME, CORALPAY_PASSWORD } = useRuntimeConfig()
+  const { CORALPAY_USERNAME, CORALPAY_PASSWORD, CORALPAY_BASE_URL } = useRuntimeConfig()
 
   if (!CORALPAY_USERNAME || !CORALPAY_PASSWORD) {
     throw createError({
@@ -53,7 +57,7 @@ function getCoralPayConfig() {
   }
 
   return {
-    baseUrl: 'https://sandbox1.coralpay.com/coralpay-vas/api',
+    baseUrl: (CORALPAY_BASE_URL || CORALPAY_SANDBOX_BASE_URL).replace(TRAILING_SLASHES, ''),
     credentials: Buffer.Buffer.from(`${CORALPAY_USERNAME}:${CORALPAY_PASSWORD}`).toString('base64'),
   }
 }
@@ -251,12 +255,45 @@ export async function paymentLookup(query: {
   )
 }
 
-// ISO 8583 Response Interpretation
+// Vend Outcome Interpretation (VAS API v1.9.3)
+
+type VendSignal = 'SUCCESS' | 'FAILED' | 'PENDING'
+
+/** 00 succeeded, 06 failed; 09/68 pending and 25/96 are requeried too (doc: never reverse on them). */
+function codeSignal(code: string): VendSignal {
+  if (isSuccessCode(code))
+    return 'SUCCESS'
+  return isFailureCode(code) ? 'FAILED' : 'PENDING'
+}
+
+function vendStatusSignal(vendStatus: string): VendSignal {
+  const status = vendStatus.toUpperCase()
+  if (status === 'CONFIRMED')
+    return 'SUCCESS'
+  return status === 'FAILED' ? 'FAILED' : 'PENDING' // PENDING, AWAITING_SERVICE_PROVIDER, unknown
+}
+
+/** The vended token for billers that return one (`tokenData.stdToken.value`, e.g. Discos). */
+export function extractVendToken(data: CoralPayTransactionData | null | undefined): string | undefined {
+  const value = data?.tokenData?.stdToken?.value
+  return typeof value === 'string' && value.length > 0 ? value : undefined
+}
+
 /**
- * Interpret a CoralPay response and determine the appropriate action.
+ * Interpret a vend (process-payment) or vend enquiry (payment-lookup) response.
  * Used by the fulfillment task to decide: complete, poll, or rollback.
+ *
+ * The vend signals are `responseData.vendStatus` and the vend code
+ * (`responseData.statusCode`, else the envelope `responseCode`):
+ * - COMPLETE — `error: false` and every signal says success (00 / CONFIRMED)
+ * - FAIL     — every signal says failure (06 / FAILED): the only refundable outcome
+ * - POLL     — anything else: pending, 25, 96, unknown, conflicting signals, or a
+ *              `paymentReference` that isn't the one we sent
  */
-export function interpretResponse(response: CoralPayBaseResponse<CoralPayTransactionData>): {
+export function interpretResponse(
+  response: CoralPayBaseResponse<CoralPayTransactionData>,
+  expectedPaymentReference?: string,
+): {
   action: 'COMPLETE' | 'POLL' | 'FAIL'
   code: string
   message: string
@@ -264,31 +301,31 @@ export function interpretResponse(response: CoralPayBaseResponse<CoralPayTransac
   transactionId?: string
   token?: string
 } {
-  const code = response.responseCode || response.responseData?.statusCode || ''
-  const customerMessage = response.responseData?.customerMessage || response.message
-  const transactionId = response.responseData?.transactionId
-  const token = response.responseData?.token || response.responseData?.rechargeToken
+  const data = response.responseData
+  const code = data?.statusCode || response.responseCode || ''
+  const customerMessage = data?.customerMessage || response.message
+  const transactionId = data?.transactionId
+  const token = extractVendToken(data)
+  const result = { code, message: response.message, customerMessage, transactionId, token }
 
-  if (isSuccessCode(code) && response.error === false) {
-    return { action: 'COMPLETE', code, message: response.message, customerMessage, transactionId, token }
+  // The doc requires the echoed reference to equal ours; a different one is not our vend
+  if (expectedPaymentReference && data?.paymentReference && data.paymentReference !== expectedPaymentReference) {
+    return { ...result, action: 'POLL', message: `Payment reference mismatch: expected ${expectedPaymentReference}, got ${data.paymentReference}` }
   }
 
-  if (isPendingCode(code)) {
-    return { action: 'POLL', code, message: response.message, customerMessage, transactionId, token }
+  const signals = [codeSignal(code)]
+  if (typeof data?.vendStatus === 'string' && data.vendStatus.length > 0)
+    signals.push(vendStatusSignal(data.vendStatus))
+
+  if (response.error === false && signals.every(s => s === 'SUCCESS')) {
+    return { ...result, action: 'COMPLETE' }
   }
 
-  if (isFailureCode(code)) {
-    return { action: 'FAIL', code, message: customerMessage || response.message, customerMessage, transactionId, token }
+  if (signals.every(s => s === 'FAILED')) {
+    return { ...result, action: 'FAIL', message: customerMessage || response.message }
   }
 
-  // Unknown or missing code — the outcome is not known, so keep polling.
-  // Refunding here could pay the customer twice if the vendor settles later.
-  return {
-    action: 'POLL',
-    code,
-    message: response.message || `Unknown response code: ${code || '(none)'}`,
-    customerMessage,
-    transactionId,
-    token,
-  }
+  // Not definitely settled — keep polling. Refunding here could pay the customer
+  // twice if the vendor settles later.
+  return { ...result, action: 'POLL', message: response.message || `Unsettled response code: ${code || '(none)'}` }
 }

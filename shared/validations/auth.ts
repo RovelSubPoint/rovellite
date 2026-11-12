@@ -1,8 +1,7 @@
 import { z } from 'zod'
+import { NG_E164_PHONE, toNgE164 } from './phone'
 
 const whitespaceRegex = /\s+/
-const phoneCleanupRegex = /[^0-9+]/g
-const nigerianPhoneRegex = /^\+234\d{10}$/
 
 // Password policy — shared by signup and change-password so the two cannot drift
 export const strongPasswordSchema = z.string({ message: 'Password is required' })
@@ -47,19 +46,8 @@ export const signupSchema = z.object({
     .transform(() => 'Nigeria'),
 
   phone: z.string({ message: 'Phone number is required' })
-    .transform((val) => {
-      // Remove all characters except digits and plus sign
-      let cleaned = val.replace(phoneCleanupRegex, '')
-      // Auto-prefix Nigerian country code
-      if (cleaned.startsWith('0'))
-        cleaned = `+234${cleaned.slice(1)}`
-      else if (cleaned.startsWith('234'))
-        cleaned = `+${cleaned}`
-      else if (!cleaned.startsWith('+'))
-        cleaned = `+234${cleaned}`
-      return cleaned
-    })
-    .refine(val => nigerianPhoneRegex.test(val), 'Must be a valid 10-digit Nigerian phone number'),
+    .transform(toNgE164)
+    .refine(val => NG_E164_PHONE.test(val), 'Must be a valid 10-digit Nigerian phone number'),
 
   referralCode: z
     .string()

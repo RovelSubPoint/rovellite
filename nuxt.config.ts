@@ -74,6 +74,8 @@ export default defineNuxtConfig({
     siteUrl: process.env.NUXT_SITE_URL ?? '',
     CORALPAY_USERNAME: process.env.CORALPAY_USERNAME,
     CORALPAY_PASSWORD: process.env.CORALPAY_PASSWORD,
+    // Unset → sandbox (see coralpay-service.ts); CoralPay issues the prod URL at go-live
+    CORALPAY_BASE_URL: process.env.CORALPAY_BASE_URL,
     SECRET_KEY: process.env.PAYSTACK_SECRET_KEY,
     // PALMPAY_BACKEND_PUBLIC_KEY: process.env.PALMPAY_BACKEND_PUBLIC_KEY,
     palmpayAppId: process.env.PALMPAY_APP_ID ?? '',
@@ -130,6 +132,11 @@ export default defineNuxtConfig({
     scheduledTasks: {
       // Run CoralPay catalog sync nightly at 2:00 AM
       '0 2 * * *': ['sync-coralpay-catalog'],
+      // Settle vendor orders left pending. Daily because Vercel Hobby rejects
+      // crons more frequent than once a day; on a paid plan or a long-running
+      // host use e.g. '*/15 * * * *'. Admins can run it any time via
+      // POST /api/admin/reconcile-orders.
+      '30 2 * * *': ['reconcile-vendor-orders'],
     },
     storage: {
       redis: {
@@ -200,6 +207,7 @@ export default defineNuxtConfig({
       { path: '/api/admin/coral-pay/process-payment', max: 5, duration: 60, ban: 300 },
       { path: '/api/admin/coral-pay/payment-lookup', max: 20, duration: 60, ban: 300 },
       { path: '/api/admin/virtual-account/query-one', max: 20, duration: 60, ban: 300 },
+      { path: '/api/admin/reconcile-orders', max: 5, duration: 60, ban: 300 },
     ],
   },
 })
