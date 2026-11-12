@@ -1,7 +1,12 @@
 // Vendor adapters: bridge product data (plan, user) to each vendor's vend flow.
 // Add a provider by implementing VendorAdapter and registering it below.
 import type { VendorAdapter } from './types'
-import { vendCoralPay } from '#server/utils/coralpay/vend'
+import { requeryCoralPay, vendCoralPay } from '#server/utils/coralpay/vend'
+
+/** The paymentReference an order is vended and requeried under. */
+export function coralPayReference(orderId: string): string {
+  return `ref_${orderId}`
+}
 
 /** Typed shape for CoralPay plan metadata (written by the catalog sync) */
 interface CoralPayPlanMetadata {
@@ -48,7 +53,7 @@ export const coralPayAdapter: VendorAdapter = {
     }
 
     return vendCoralPay({
-      paymentReference: `ref_${orderId}`,
+      paymentReference: coralPayReference(orderId),
       customerId: targetIdentifier,
       ...(packageSlug ? { packageSlug } : { packageId }),
       amount,
@@ -57,12 +62,19 @@ export const coralPayAdapter: VendorAdapter = {
       ...(profile.email ? { email: profile.email } : {}),
     }, hooks)
   },
+
+  requery(order, hooks) {
+    return requeryCoralPay(coralPayReference(order.orderId), hooks)
+  },
 }
 
 /** Not yet implemented — throws (before dispatch) so nothing is ever faked as completed. */
 export const sochitelAdapter: VendorAdapter = {
   async vend() {
     throw new Error('SOCHITEL fulfillment is not yet implemented')
+  },
+  async requery() {
+    throw new Error('SOCHITEL requery is not yet implemented')
   },
 }
 

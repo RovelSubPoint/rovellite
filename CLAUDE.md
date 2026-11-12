@@ -20,7 +20,7 @@ checkout → background task fulfills the order with CoralPay → refund on fail
 | `server/utils/` | Service layer. All DB, vendor and crypto logic lives here |
 | `server/middleware/` | Global middleware, runs alphabetically: `01.auth-refresh` → `02.csrf` → `admin-guard` |
 | `server/plugins/` | `firebase-admin.ts` — initializes the Admin SDK once at Nitro boot |
-| `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `sync-coralpay-catalog.ts` |
+| `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `reconcile-vendor-orders.ts`, `sync-coralpay-catalog.ts` |
 | `server/database/` | `schema.ts` (Drizzle, source of truth), `migrations/` (generated + custom SQL), `legacy/` (applied history) |
 | `shared/` | Zod schemas + types imported by **both** client and server |
 | `types/supabase-schema.ts` | Generated DB types (`pnpm db:types`). Never hand-edit |
@@ -81,7 +81,7 @@ ban 300s; tighter per-route caps on login (5), signup (3), forgot-password (3),
 BVN verify (3), checkout (20), virtual-account/* (20), PalmPay webhook (50),
 user/avatar (10), user/change-password (5), user/delete-account (3),
 customer-enquiry (10), admin/coral-pay/process-payment (5), admin/coral-pay/payment-lookup (20),
-admin/virtual-account/query-one (20).
+admin/virtual-account/query-one (20), admin/reconcile-orders (5).
 
 Webhook signatures: PalmPay uses RSA-SHA1 over an MD5 digest of sorted params
 (`utils/palmpay/sign.ts`); `utils/crypto.ts` holds an HMAC-SHA256 verifier with
@@ -241,7 +241,8 @@ logic are split:
 - `server/tasks/fulfill.ts` — orchestrator: orders, refunds. Provider-agnostic.
 - `server/utils/fulfillment/` — `types.ts` (the `VendorAdapter` / `VendResult`
   contract), `providers.ts` (adapters + `VENDOR_ADAPTERS` registry; the CoralPay
-  adapter reads the plan's package and the user's contact).
+  adapter reads the plan's package and the user's contact), `order-state.ts`
+  (`applyVendResult`, refund, vendor hooks), `reconcile.ts` (pending-order requery).
 - `server/utils/coralpay/vend.ts` — CoralPay vend flow: dispatch, requery, outcome.
   Knows nothing about orders; reports every exchange through `VendHooks`.
 
@@ -284,8 +285,18 @@ Only `06` / `vendStatus: FAILED` is a definite failure, on the payment or a
 lookup. The doc says never reverse on `25` (not found *yet*) or `96` (system
 malfunction), so both keep polling like `09`/`68`. An envelope `00` whose
 `vendStatus` isn't `CONFIRMED`, or a reply echoing a different
-`paymentReference`, is not a success. Network errors during polling are retried. Reconcile flagged orders
-with `GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
+`paymentReference`, is not a success. Network errors during polling are retried.
+
+**Reconciliation** — `tasks/reconcile-vendor-orders.ts` →
+`fulfillment/reconcile.ts`: requeries (payment-lookup only, never a new vend)
+each `PENDING_FULFILLMENT` order that was dispatched (`vendor_request` set) and
+untouched for 15 min, oldest first, and applies the result through
+`fulfillment/order-state.ts` (the one place a `VendResult` becomes a status or a
+refund, shared with `fulfill.ts`). Still unsettled → `updated_at` bumped. Runs
+daily at 02:30 (Vercel Hobby allows only daily crons) and on demand via
+`POST /api/admin/reconcile-orders`. Inspect one order with
+`GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
+Both tasks use `utils/task-lock.ts` `runExclusive()` so runs never overlap.
 
 ---
 
@@ -399,6 +410,8 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 - `admin/coral-pay/payment-lookup` — CoralPay lookup by `paymentReference` (`ref_{orderId}`)
   or `transactionId`, for reconciling PENDING_FULFILLMENT orders. 20/min, audit-logged.
 - `admin/virtual-account/query-one` — raw PalmPay lookup of any account number. 20/min, audit-logged.
+- `admin/reconcile-orders` — runs the reconcile task now; returns the summary
+  (checked / completed / refunded / stillPending / errors). 5/min, audit-logged.
 - `utils/invite-code.ts` — `generateInviteCode(fullName)`, called by `auth/signup`.
 - `virtual-account/update` follows the ownership rule (looks up `virtual_accounts.user_id`, 403 unless owner/admin).
 - `utils/cart-service.ts` — cart persistence used by `cart/*`.

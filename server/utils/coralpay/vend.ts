@@ -53,30 +53,40 @@ function settle(
   return null
 }
 
+function pending(reason: string): VendResult {
+  return { status: 'PENDING', vendorTxId: null, token: null, raw: null, reason }
+}
+
 /**
- * Requeries payment-lookup with exponential backoff until the vend settles.
- * Network errors and unsettled codes keep polling; exhausted → PENDING
- * (never a refund: the vendor may still settle).
+ * One vend transaction enquiry (payment-lookup). Never re-sends the payment.
+ * A network error or an unsettled code → PENDING (never a refund).
+ */
+export async function requeryCoralPay(paymentReference: string, hooks: VendHooks, attempt?: number): Promise<VendResult> {
+  try {
+    const response = await paymentLookup({ paymentReference })
+    await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, ...pickVendorFields(response) })
+    return settle(response, paymentReference) ?? pending('Vend not settled yet')
+  }
+  catch (error) {
+    await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, error: describeError(error) })
+    console.warn(`[coralpay/vend] Lookup${attempt ? ` attempt ${attempt}` : ''} for ${paymentReference} failed transiently:`, error instanceof Error ? error.message : error)
+    return pending('Lookup failed transiently')
+  }
+}
+
+/**
+ * Requeries with exponential backoff until the vend settles; exhausted →
+ * PENDING (never a refund: the vendor may still settle).
  */
 async function pollUntilSettled(paymentReference: string, hooks: VendHooks): Promise<VendResult> {
   for (const [index, delay] of POLL_DELAYS_MS.entries()) {
-    const attempt = index + 1
     await new Promise(resolve => setTimeout(resolve, delay))
-
-    try {
-      const response = await paymentLookup({ paymentReference })
-      await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, ...pickVendorFields(response) })
-      const result = settle(response, paymentReference)
-      if (result)
-        return result
-    }
-    catch (error) {
-      await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, error: describeError(error) })
-      console.warn(`[coralpay/vend] Lookup attempt ${attempt} for ${paymentReference} failed transiently:`, error instanceof Error ? error.message : error)
-    }
+    const result = await requeryCoralPay(paymentReference, hooks, index + 1)
+    if (result.status !== 'PENDING')
+      return result
   }
 
-  return { status: 'PENDING', vendorTxId: null, token: null, raw: null, reason: 'Polling exhausted' }
+  return pending('Polling exhausted')
 }
 
 /**

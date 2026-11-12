@@ -67,6 +67,9 @@ function adapterReturning(result: VendResult | Error): VendorAdapter & { calls: 
         throw result
       return result
     },
+    async requery(): Promise<VendResult> {
+      throw new Error('not used by fulfillOrder')
+    },
   }
   return adapter
 }

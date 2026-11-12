@@ -51,4 +51,6 @@ export interface VendOrder {
  */
 export interface VendorAdapter {
   vend: (supabase: Supabase, order: VendOrder, hooks: VendHooks) => Promise<VendResult>
+  /** One status enquiry for an already-dispatched order. Never re-sends the vend. */
+  requery: (order: Pick<VendOrder, 'orderId'>, hooks: VendHooks) => Promise<VendResult>
 }

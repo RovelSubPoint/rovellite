@@ -9,8 +9,9 @@ import {
   selectPrimaryAirtimePlan,
 } from '#server/utils/catalog-taxonomy'
 import { getBillersByGroupId, getPackagesByBillerSlug } from '#server/utils/coralpay-service'
-import { acquireLock, invalidateCacheByPrefix, releaseLock } from '#server/utils/redis-cache'
+import { invalidateCacheByPrefix } from '#server/utils/redis-cache'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
+import { runExclusive } from '#server/utils/task-lock'
 import { generateDeterministicUuid } from '#server/utils/uuid-utils'
 
 type Supabase = ReturnType<typeof createAdminSupabaseClient>
@@ -37,13 +38,6 @@ const GROUPS_TO_SYNC = [
 /** Stops the nightly run and a manual admin run from overlapping. */
 const SYNC_LOCK_KEY = 'lock:sync-coralpay-catalog'
 const SYNC_LOCK_TTL_SECONDS = 15 * 60
-
-/**
- * In-process guard: atomic within one server instance (the common case of the
- * cron and an admin click landing on the same process). The storage lock
- * covers other instances, best-effort.
- */
-let syncInProgress = false
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
@@ -221,29 +215,7 @@ export default defineTask({
     description: 'Pull billers and packages from CoralPay into the database',
   },
   async run() {
-    // Set synchronously, before any await, so a second call in the same tick sees it
-    if (syncInProgress) {
-      console.warn('[sync-coralpay] Catalog sync already running in this process. Skipping.')
-      return { result: 'skipped', reason: 'already running' }
-    }
-    syncInProgress = true
-
-    try {
-      if (!(await acquireLock(SYNC_LOCK_KEY, SYNC_LOCK_TTL_SECONDS))) {
-        console.warn('[sync-coralpay] Another catalog sync is already running. Skipping.')
-        return { result: 'skipped', reason: 'already running' }
-      }
-
-      try {
-        return await runSync()
-      }
-      finally {
-        await releaseLock(SYNC_LOCK_KEY)
-      }
-    }
-    finally {
-      syncInProgress = false
-    }
+    return runExclusive(SYNC_LOCK_KEY, SYNC_LOCK_TTL_SECONDS, runSync)
   },
 })
 
