@@ -87,16 +87,40 @@ export const coralPayCustomerLookupResponseSchema = coralPayBaseResponseSchema.e
 })
 
 // Process Payment Schemas
+/** Payment channels accepted by the VAS interface (doc appendix) */
+export const CORALPAY_CHANNELS = [
+  'ATM',
+  'BANK_TRANSFER',
+  'CASH_DEPOSIT',
+  'CHAT_BOT',
+  'CORPORATE_IBANKING',
+  'INTERNET_BANKING',
+  'KIOSK',
+  'MOBILE',
+  'OTHERS',
+  'POS',
+  'USSD',
+  'WEB',
+] as const
+
+/** Vend value request (VAS API v1.9.3, process-payment) */
 export const coralPayProcessPaymentPayloadSchema = z.object({
-  paymentReference: z.string().min(1, { error: 'Payment reference is required' }),
+  paymentReference: z.string().min(1, { error: 'Payment reference is required' }).max(100, { error: 'Payment reference must be at most 100 characters' }),
   customerId: z.union([z.string().min(1, { error: 'Customer ID is required' }), z.number()]),
-  packageSlug: z.string().min(1, { error: 'Package slug is required' }),
-  channel: z.enum(['WEB', 'MOBILE', 'USSD', 'POS']).default('WEB'),
+  orderId: z.string().min(1).optional(),
+  packageSlug: z.string().min(1, { error: 'Package slug is required' }).optional(),
+  packageId: z.number().int().positive().optional(),
+  channel: z.enum(CORALPAY_CHANNELS).default('WEB'),
+  // Mandatory for airtime/data; the doc only exempts DSTV/GOTV (out of scope)
   amount: z.number().positive({ error: 'Amount must be greater than zero' }),
-  customerName: z.string().min(1, { error: 'Customer name is required' }),
+  customerName: z.string().min(1).max(300, { error: 'Customer name must be at most 300 characters' }).optional(),
   phoneNumber: z.string().min(1, { error: 'Phone number is required' }),
-  email: z.email({ error: 'Valid email is required' }),
-})
+  email: z.email({ error: 'Valid email is required' }).optional(),
+  accountNumber: z.string().min(1).optional(),
+}).refine(
+  data => !!data.packageSlug || data.packageId !== undefined,
+  { error: 'Either packageSlug or packageId is required', path: ['packageSlug'] },
+)
 
 export const coralPayTransactionDataSchema = z.looseObject({
   paymentReference: z.string().optional(),

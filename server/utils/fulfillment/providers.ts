@@ -3,9 +3,9 @@
 import type { VendorAdapter } from './types'
 import { vendCoralPay } from '#server/utils/coralpay/vend'
 
-/** Typed shape for CoralPay plan metadata */
+/** Typed shape for CoralPay plan metadata (written by the catalog sync) */
 interface CoralPayPlanMetadata {
-  coralpay?: { packageSlug?: string }
+  coralpay?: { packageSlug?: string, packageId?: number }
   packageSlug?: string
 }
 
@@ -24,10 +24,12 @@ export const coralPayAdapter: VendorAdapter = {
       throw new Error(planError?.message || 'Subscription plan metadata not found')
     }
 
+    // The doc accepts packageSlug or packageId; the slug is what has always been sent
     const metadata = (plan.metadata || {}) as CoralPayPlanMetadata
     const packageSlug = metadata?.coralpay?.packageSlug || metadata?.packageSlug
-    if (!packageSlug) {
-      throw new Error(`Plan ${planId} is missing coralpay.packageSlug in metadata`)
+    const packageId = packageSlug ? undefined : metadata?.coralpay?.packageId
+    if (!packageSlug && packageId === undefined) {
+      throw new Error(`Plan ${planId} is missing coralpay.packageSlug/packageId in metadata`)
     }
 
     const { data: profile, error: profileError } = await supabase
@@ -40,18 +42,19 @@ export const coralPayAdapter: VendorAdapter = {
       throw new Error(`User profile not found for userId: ${userId}`)
     }
 
-    if (!profile.phone_number || !profile.email) {
-      throw new Error(`User profile for ${userId} is missing required phone or email for vendor dispatch`)
+    // phoneNumber is the only mandatory contact field (doc); name and email are optional
+    if (!profile.phone_number) {
+      throw new Error(`User profile for ${userId} is missing the phone number required for vendor dispatch`)
     }
 
     return vendCoralPay({
       paymentReference: `ref_${orderId}`,
       customerId: targetIdentifier,
-      packageSlug,
+      ...(packageSlug ? { packageSlug } : { packageId }),
       amount,
-      customerName: profile.full_name || 'Unknown Customer',
       phoneNumber: profile.phone_number,
-      email: profile.email,
+      ...(profile.full_name ? { customerName: profile.full_name.slice(0, 300) } : {}),
+      ...(profile.email ? { email: profile.email } : {}),
     }, hooks)
   },
 }

@@ -2,6 +2,8 @@
 // Fully typed interfaces for CoralPay ISO 8583 response codes,
 // API request/response payloads, and domain models.
 //
+import type { z } from 'zod'
+import type { coralPayProcessPaymentPayloadSchema } from '#shared/validations/coralpay.schema'
 
 // ISO 8583 Response Codes
 
@@ -119,17 +121,8 @@ export type CoralPayCustomerLookupResponse = CoralPayBaseResponse<CoralPayCustom
 
 // Process Payment
 
-/** Payload for process-payment POST request */
-export interface CoralPayProcessPaymentPayload {
-  paymentReference: string
-  customerId: string | number
-  packageSlug: string
-  channel: 'WEB' | 'MOBILE' | 'USSD' | 'POS'
-  amount: number
-  customerName: string
-  phoneNumber: string
-  email: string
-}
+/** Payload for process-payment POST request — inferred from its Zod schema (single source of truth) */
+export type CoralPayProcessPaymentPayload = z.input<typeof coralPayProcessPaymentPayloadSchema>
 
 /** Vend statuses (VAS API v1.9.3 appendix) */
 export type CoralPayVendStatus = 'CONFIRMED' | 'PENDING' | 'FAILED' | 'AWAITING_SERVICE_PROVIDER'

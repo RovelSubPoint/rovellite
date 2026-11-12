@@ -249,7 +249,8 @@ logic are split:
 fulfillOrder(supabase, payload)                       ← tasks/fulfill.ts
   ├─ guard: order already COMPLETED/FAILED → return
   ├─ VENDOR_ADAPTERS[serviceProvider].vend(...)        ← fulfillment/providers.ts
-  │    CORALPAY: read metadata.coralpay.packageSlug + users row (phone_number, email)
+  │    CORALPAY: read metadata.coralpay.packageSlug (else packageId) + users row
+  │      (phone_number required; full_name / email optional — omitted when empty)
   │      └─ vendCoralPay()                             ← coralpay/vend.ts
   │           ├─ hooks.onRequest → vendor_request; POST /transactions/process-payment
   │           │    └─ CoralPayOutcomeUnknownError (timeout / network / HTTP) → requery

@@ -180,6 +180,38 @@ describe('processPayment', () => {
     assert.equal(calls.length, 0)
   })
 
+  it('paymentReference over 100 characters → validation error, nothing sent', async () => {
+    await assert.rejects(processPayment({ ...PAYMENT, paymentReference: 'r'.repeat(101) }), { name: 'ZodError' })
+    assert.equal(calls.length, 0)
+  })
+
+  it('packageId alone is valid; neither packageSlug nor packageId → validation error', async () => {
+    const { packageSlug: _slug, ...withoutSlug } = PAYMENT
+    replies = [reply('00')]
+    await processPayment({ ...withoutSlug, packageId: 6 })
+    assert.equal(calls[0]!.opts.body.packageId, 6)
+    await assert.rejects(processPayment(withoutSlug), { name: 'ZodError' })
+    assert.equal(calls.length, 1)
+  })
+
+  it('customerName and email are optional (doc) and not sent when absent', async () => {
+    const { customerName: _name, email: _email, ...minimal } = PAYMENT
+    replies = [reply('00')]
+    await processPayment(minimal)
+    assert.equal('customerName' in calls[0]!.opts.body, false)
+    assert.equal('email' in calls[0]!.opts.body, false)
+  })
+
+  it('channel accepts every doc channel, defaults to WEB, rejects others', async () => {
+    replies = [reply('00'), reply('00')]
+    await processPayment({ ...PAYMENT, channel: 'BANK_TRANSFER' })
+    const { channel: _channel, ...noChannel } = PAYMENT
+    await processPayment(noChannel)
+    assert.equal(calls[0]!.opts.body.channel, 'BANK_TRANSFER')
+    assert.equal(calls[1]!.opts.body.channel, 'WEB')
+    await assert.rejects(processPayment({ ...PAYMENT, channel: 'FAX' as any }), { name: 'ZodError' })
+  })
+
   it('is never cached: two calls → two vendor requests', async () => {
     replies = [reply('00'), reply('00')]
     await processPayment(PAYMENT)

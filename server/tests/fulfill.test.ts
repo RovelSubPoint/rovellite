@@ -212,4 +212,54 @@ describe('vendCoralPay', () => {
     await assert.rejects(vendCoralPay({ ...REQUEST, amount: 0 }, hooks), { name: 'ZodError' })
     assert.equal(urls.length, 0)
   })
+
+  // ── CoralPay adapter: plan + user → vend request ─────────────────────────
+  describe('coralPayAdapter', () => {
+    /** Stub answering .from(table).select().eq().single() with one row per table */
+    const rowsDb = (rows: Record<string, unknown>) => ({
+      from: (table: string) => {
+        const q = { select: () => q, eq: () => q, single: async () => ({ data: rows[table] ?? null, error: rows[table] ? null : { message: 'not found' } }) }
+        return q
+      },
+    }) as any
+    const ORDER = { orderId: 'order-1', userId: 'user-1', planId: 'plan-1', targetIdentifier: '08030000000', amount: 100 }
+    const USER = { phone_number: '+2348012345678', full_name: 'Test User', email: 't@example.com' }
+
+    it('sends the plan packageSlug, the target as customerId and the user contact', async () => {
+      const { coralPayAdapter } = await import('#server/utils/fulfillment/providers')
+      replies = [vendReply('00', 'CONFIRMED')]
+      await coralPayAdapter.vend(rowsDb({ subscription_plans: { metadata: { coralpay: { packageSlug: 'mtn_vtu', packageId: 6 } } }, users: USER }), ORDER, hooks)
+      const sent = requests[0] as Record<string, unknown>
+      assert.equal(sent.packageSlug, 'mtn_vtu')
+      assert.equal('packageId' in sent, false)
+      assert.equal(sent.customerId, '08030000000')
+      assert.equal(sent.phoneNumber, USER.phone_number)
+      assert.equal(sent.email, USER.email)
+    })
+
+    it('user without email or name → still vends (fields omitted)', async () => {
+      const { coralPayAdapter } = await import('#server/utils/fulfillment/providers')
+      replies = [vendReply('00', 'CONFIRMED')]
+      const r = await coralPayAdapter.vend(rowsDb({ subscription_plans: { metadata: { coralpay: { packageSlug: 'mtn_vtu' } } }, users: { ...USER, email: '', full_name: '' } }), ORDER, hooks)
+      assert.equal(r.status, 'SUCCESS')
+      const sent = requests[0] as Record<string, unknown>
+      assert.equal('email' in sent, false)
+      assert.equal('customerName' in sent, false)
+    })
+
+    it('plan with only packageId → sends packageId; neither → throws before dispatch', async () => {
+      const { coralPayAdapter } = await import('#server/utils/fulfillment/providers')
+      replies = [vendReply('00', 'CONFIRMED')]
+      await coralPayAdapter.vend(rowsDb({ subscription_plans: { metadata: { coralpay: { packageId: 6 } } }, users: USER }), ORDER, hooks)
+      assert.equal((requests[0] as Record<string, unknown>).packageId, 6)
+      await assert.rejects(coralPayAdapter.vend(rowsDb({ subscription_plans: { metadata: {} }, users: USER }), ORDER, hooks), /packageSlug\/packageId/)
+      assert.equal(urls.length, 1)
+    })
+
+    it('user without phone number → throws before dispatch', async () => {
+      const { coralPayAdapter } = await import('#server/utils/fulfillment/providers')
+      await assert.rejects(coralPayAdapter.vend(rowsDb({ subscription_plans: { metadata: { coralpay: { packageSlug: 'mtn_vtu' } } }, users: { ...USER, phone_number: '' } }), ORDER, hooks), /phone number/)
+      assert.equal(urls.length, 0)
+    })
+  })
 })
