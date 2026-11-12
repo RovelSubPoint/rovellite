@@ -4,6 +4,7 @@ import type { CoralPayBaseResponse, CoralPayTransactionData } from '#shared/type
 import { z } from 'zod'
 import {
   CoralPayOutcomeUnknownError,
+  extractVendToken,
   interpretResponse,
   paymentLookup,
   processPayment,
@@ -32,13 +33,6 @@ interface CoralPayPlanMetadata {
 /** Delays in milliseconds for polling pending transactions (09/68) */
 const POLL_DELAYS_MS = [10_000, 20_000, 40_000, 80_000] as const
 const MAX_POLL_ATTEMPTS = POLL_DELAYS_MS.length
-
-/**
- * The only payment-lookup code that proves the transaction failed.
- * During a lookup, 25 means "record not found (yet)" and 96 means the lookup
- * itself errored — neither proves the payment failed, so polling continues.
- */
-const DEFINITE_LOOKUP_FAILURE_CODE = '06'
 
 const PENDING_RECONCILIATION_MESSAGE = 'Vendor outcome unknown; awaiting reconciliation'
 
@@ -126,7 +120,8 @@ async function recordVendorResponse(
 /**
  * Polls CoralPay payment-lookup with exponential backoff until the payment settles.
  * - Returns the vendor data on success.
- * - Throws `VendorRejectedError` only on a definite failure (06).
+ * - Throws `VendorRejectedError` only on a definite failure (06 / vendStatus FAILED).
+ *   25 ("not found" yet) and 96 (lookup errored) keep polling.
  * - Returns null when polling is exhausted — the caller must leave the order
  *   PENDING_FULFILLMENT for manual reconciliation. Never auto-reverse.
  * Any other error (network, timeout, lookup system error) is transient: keep polling.
@@ -140,21 +135,22 @@ async function pollUntilSettled(
     await new Promise(resolve => setTimeout(resolve, delay))
 
     try {
-      const lookupResponse = await paymentLookup({ paymentReference: `ref_${orderId}` })
-      const lookup = interpretResponse(lookupResponse)
+      const paymentReference = `ref_${orderId}`
+      const lookupResponse = await paymentLookup({ paymentReference })
+      const lookup = interpretResponse(lookupResponse, paymentReference)
       await recordVendorResponse(supabase, orderId, 'payment-lookup', pickVendorFields(lookupResponse), attempt + 1)
 
       if (lookup.action === 'COMPLETE') {
         return lookupResponse.responseData as Record<string, Json>
       }
 
-      if (lookup.action === 'FAIL' && lookup.code === DEFINITE_LOOKUP_FAILURE_CODE) {
+      if (lookup.action === 'FAIL') {
         throw new VendorRejectedError(
           lookup.customerMessage || lookup.message || `Transaction failed with code: ${lookup.code}`,
           lookup.code,
         )
       }
-      // POLL, or a non-definite failure code → try again
+      // POLL → try again
     }
     catch (pollError) {
       if (pollError instanceof VendorRejectedError) {
@@ -250,7 +246,7 @@ async function fulfillCoralPay(
     throw error
   }
 
-  const interpretation = interpretResponse(cpResponse)
+  const interpretation = interpretResponse(cpResponse, paymentPayload.paymentReference)
   await recordVendorResponse(supabase, orderId, 'process-payment', pickVendorFields(cpResponse))
 
   if (interpretation.action === 'COMPLETE') {
@@ -258,11 +254,11 @@ async function fulfillCoralPay(
   }
 
   if (interpretation.action === 'POLL') {
-    // 09/68 pending, or an unknown code
+    // pending (09/68, PENDING/AWAITING_SERVICE_PROVIDER), 25/96, unknown or conflicting
     return pollUntilSettled(supabase, orderId)
   }
 
-  // action === 'FAIL' (codes: 06, 25, 96 on the payment itself)
+  // action === 'FAIL' (06 / vendStatus FAILED on the payment itself)
   throw new VendorRejectedError(
     interpretation.customerMessage
     || interpretation.message
@@ -291,10 +287,10 @@ async function fulfillSochitel(
  * to the appropriate third-party vendor API (CoralPay / Sochitel).
  *
  * On success → marks order COMPLETED with vendor response.
- * On pending (09/68), an unknown code, or an unknown outcome (timeout / network /
+ * On pending (09/68), 25/96, an unknown code, or an unknown outcome (timeout / network /
  *   HTTP error after dispatch) → polls with exponential backoff. If still unsettled,
  *   leaves order as PENDING_FULFILLMENT with a reconciliation flag (NEVER auto-reverses).
- * On a definite failure (06/25/96 on the payment, 06 on lookup) → rolls back:
+ * On a definite failure (06 / vendStatus FAILED, on the payment or a lookup) → rolls back:
  *   marks order FAILED, refunds wallet, logs CREDIT transaction.
  */
 export async function fulfillOrder(
@@ -345,7 +341,7 @@ export async function fulfillOrder(
 
     await markOrderCompleted(supabase, orderId, vendorResponse, {
       vendor_tx_id: readString(vendorResponse, 'transactionId'),
-      fulfillment_token: readString(vendorResponse, 'token') ?? readString(vendorResponse, 'rechargeToken'),
+      fulfillment_token: extractVendToken(vendorResponse as CoralPayTransactionData) ?? null,
     })
   }
   catch (error) {

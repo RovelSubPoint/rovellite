@@ -43,6 +43,7 @@ function reply(responseCode: string, extra: Record<string, unknown> = {}) {
 const {
   CoralPayOutcomeUnknownError,
   customerLookup,
+  extractVendToken,
   getPackagesByBillerSlug,
   interpretResponse,
   paymentLookup,
@@ -67,16 +68,47 @@ beforeEach(() => {
   calls = []
 })
 
-describe('interpretResponse (ISO 8583)', () => {
-  it('00 with error=false → COMPLETE, carries transactionId and token', () => {
-    const r = interpretResponse(reply('00', { token: 'TOKEN-123' }) as any)
+describe('interpretResponse (VAS API v1.9.3)', () => {
+  const REF = 'ref_order-1'
+  /** A vend reply with vendStatus + statusCode, as the doc and sandbox return it */
+  const vend = (code: string, vendStatus: string, extra: Record<string, unknown> = {}) =>
+    reply(code, { statusCode: code, vendStatus, paymentReference: REF, ...extra }) as any
+
+  it('00 + CONFIRMED + same reference → COMPLETE, carries transactionId', () => {
+    const r = interpretResponse(vend('00', 'CONFIRMED'), REF)
     assert.equal(r.action, 'COMPLETE')
     assert.equal(r.transactionId, 'tx-1')
-    assert.equal(r.token, 'TOKEN-123')
   })
 
-  it('rechargeToken is used when token is absent', () => {
-    assert.equal(interpretResponse(reply('00', { rechargeToken: 'RT-9' }) as any).token, 'RT-9')
+  it('envelope 00 but vendStatus PENDING / AWAITING_SERVICE_PROVIDER → POLL', () => {
+    for (const status of ['PENDING', 'AWAITING_SERVICE_PROVIDER'])
+      assert.equal(interpretResponse(reply('00', { vendStatus: status }) as any, REF).action, 'POLL', status)
+  })
+
+  it('envelope 00 but vend statusCode 09 → POLL', () => {
+    assert.equal(interpretResponse({ ...reply('00', { statusCode: '09' }), error: false } as any).action, 'POLL')
+  })
+
+  it('06 + FAILED → FAIL', () => {
+    assert.equal(interpretResponse(vend('06', 'FAILED'), REF).action, 'FAIL')
+  })
+
+  it('06 without vendStatus → FAIL', () => {
+    assert.equal(interpretResponse(reply('06') as any).action, 'FAIL')
+  })
+
+  it('conflicting signals (FAILED with code 00) → POLL', () => {
+    assert.equal(interpretResponse(vend('00', 'FAILED'), REF).action, 'POLL')
+  })
+
+  it('a different paymentReference → POLL, even when CONFIRMED', () => {
+    const r = interpretResponse(vend('00', 'CONFIRMED', { paymentReference: 'ref_other' }), REF)
+    assert.equal(r.action, 'POLL')
+    assert.match(r.message, /mismatch/)
+  })
+
+  it('00 without vendStatus (legacy shape) → COMPLETE', () => {
+    assert.equal(interpretResponse(reply('00') as any).action, 'COMPLETE')
   })
 
   it('00 but error=true is not treated as success', () => {
@@ -89,9 +121,15 @@ describe('interpretResponse (ISO 8583)', () => {
       assert.equal(interpretResponse(reply(code) as any).action, 'POLL', code)
   })
 
-  it('06, 25, 96 → FAIL', () => {
-    for (const code of ['06', '25', '96'])
-      assert.equal(interpretResponse(reply(code) as any).action, 'FAIL', code)
+  it('25 and 96 → POLL (doc: never reverse funds on them)', () => {
+    for (const code of ['25', '96'])
+      assert.equal(interpretResponse(reply(code) as any).action, 'POLL', code)
+  })
+
+  it('token comes from tokenData.stdToken.value (doc IKEDC sample)', () => {
+    const r = interpretResponse(vend('00', 'CONFIRMED', { tokenData: { stdToken: { value: '53268833131286689562', units: '16.3' } } }), REF)
+    assert.equal(r.token, '53268833131286689562')
+    assert.equal(extractVendToken({ tokenData: {} }), undefined)
   })
 
   it('unknown or missing code → POLL (never refund on an unknown outcome)', () => {

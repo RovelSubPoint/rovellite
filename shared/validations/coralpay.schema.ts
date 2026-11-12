@@ -99,10 +99,14 @@ export const coralPayProcessPaymentPayloadSchema = z.object({
 })
 
 export const coralPayTransactionDataSchema = z.looseObject({
+  paymentReference: z.string().optional(),
   transactionId: z.string().optional(),
+  vendStatus: z.string().optional(),
   statusCode: z.string().optional(),
-  token: z.string().optional(),
-  rechargeToken: z.string().optional(),
+  packageName: z.string().optional(),
+  narration: z.string().optional(),
+  amount: z.number().optional(),
+  tokenData: z.looseObject({}).optional(),
   customerMessage: z.string().optional(),
 })
 

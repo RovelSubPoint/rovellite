@@ -245,10 +245,11 @@ fulfillOrder(supabase, payload)
   │    ├─ read users row (phone_number + email required by the vendor)
   │    ├─ save vendor_request, POST /transactions/process-payment
   │    │    └─ throws CoralPayOutcomeUnknownError (timeout / network / HTTP) → POLL
-  │    └─ interpretResponse():
-  │         00            → COMPLETE → mark COMPLETED + vendor_tx_id + fulfillment_token
-  │         09/68/unknown → POLL     → pollUntilSettled(): payment-lookup at 10s, 20s, 40s, 80s
-  │         06/25/96      → FAIL     → throw VendorRejectedError
+  │    └─ interpretResponse(response, paymentReference) — vendStatus + statusCode (VAS API v1.9.3):
+  │         00 + CONFIRMED (+ same ref)          → COMPLETE → mark COMPLETED + vendor_tx_id + fulfillment_token
+  │         09/68/25/96, PENDING/AWAITING_…,
+  │         unknown, conflicting, ref mismatch   → POLL     → pollUntilSettled(): payment-lookup at 10s, 20s, 40s, 80s
+  │         06 / FAILED (all signals agree)      → FAIL     → throw VendorRejectedError
   ├─ SOCHITEL → throws "not yet implemented" (deliberate: never fake a completion)
   └─ catch → rollbackOrder() → reverse_subscription_debit RPC
 ```
@@ -266,9 +267,11 @@ Every vendor interaction (payment reply, each lookup, or the transport error) is
 recorded in `orders.vendor_response` (`stage`, `attempt`, `responseCode`, `error`), so a
 pending order shows what CoralPay last said.
 
-While polling, only lookup code `06` is a definite failure: `25` means the
-record is not found *yet* and `96` means the lookup itself errored, so both keep
-polling. Network errors during polling are retried. Reconcile flagged orders
+Only `06` / `vendStatus: FAILED` is a definite failure, on the payment or a
+lookup. The doc says never reverse on `25` (not found *yet*) or `96` (system
+malfunction), so both keep polling like `09`/`68`. An envelope `00` whose
+`vendStatus` isn't `CONFIRMED`, or a reply echoing a different
+`paymentReference`, is not a success. Network errors during polling are retried. Reconcile flagged orders
 with `GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
 
 ---
