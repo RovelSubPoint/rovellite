@@ -186,7 +186,7 @@ export interface Database {
             foreignKeyName: 'bvn_verifications_user_id_fkey'
             columns: ['user_id']
             isOneToOne: true
-            referencedRelation: 'profiles'
+            referencedRelation: 'users'
             referencedColumns: ['user_id']
           },
         ]
@@ -321,61 +321,10 @@ export interface Database {
             foreignKeyName: 'orders_user_id_fkey'
             columns: ['user_id']
             isOneToOne: false
-            referencedRelation: 'profiles'
+            referencedRelation: 'users'
             referencedColumns: ['user_id']
           },
         ]
-      }
-      profiles: {
-        Row: {
-          avatar_url: string | null
-          bio: string | null
-          created_at: string
-          email: string
-          full_name: string
-          invite_code: string
-          location: string
-          phone: string
-          referred_by: string | null
-          role: Database['public']['Enums']['user_role']
-          status: Database['public']['Enums']['user_status']
-          updated_at: string
-          user_id: string
-          verified: boolean
-        }
-        Insert: {
-          avatar_url?: string | null
-          bio?: string | null
-          created_at?: string
-          email: string
-          full_name: string
-          invite_code: string
-          location: string
-          phone: string
-          referred_by?: string | null
-          role?: Database['public']['Enums']['user_role']
-          status?: Database['public']['Enums']['user_status']
-          updated_at?: string
-          user_id: string
-          verified?: boolean
-        }
-        Update: {
-          avatar_url?: string | null
-          bio?: string | null
-          created_at?: string
-          email?: string
-          full_name?: string
-          invite_code?: string
-          location?: string
-          phone?: string
-          referred_by?: string | null
-          role?: Database['public']['Enums']['user_role']
-          status?: Database['public']['Enums']['user_status']
-          updated_at?: string
-          user_id?: string
-          verified?: boolean
-        }
-        Relationships: []
       }
       referrals: {
         Row: {
@@ -401,14 +350,14 @@ export interface Database {
             foreignKeyName: 'referrals_inviter_user_id_fkey'
             columns: ['inviter_user_id']
             isOneToOne: false
-            referencedRelation: 'profiles'
+            referencedRelation: 'users'
             referencedColumns: ['user_id']
           },
           {
             foreignKeyName: 'referrals_referred_user_id_fkey'
             columns: ['referred_user_id']
             isOneToOne: true
-            referencedRelation: 'profiles'
+            referencedRelation: 'users'
             referencedColumns: ['user_id']
           },
         ]
@@ -515,7 +464,7 @@ export interface Database {
             foreignKeyName: 'transactions_user_id_fkey'
             columns: ['user_id']
             isOneToOne: false
-            referencedRelation: 'profiles'
+            referencedRelation: 'users'
             referencedColumns: ['user_id']
           },
           {
@@ -526,6 +475,57 @@ export interface Database {
             referencedColumns: ['id']
           },
         ]
+      }
+      users: {
+        Row: {
+          avatar_url: string | null
+          bio: string | null
+          created_at: string
+          email: string
+          full_name: string
+          invite_code: string
+          location: string
+          phone_number: string
+          referred_by: string | null
+          role: Database['public']['Enums']['user_role']
+          status: Database['public']['Enums']['user_status']
+          updated_at: string
+          user_id: string
+          verified: boolean
+        }
+        Insert: {
+          avatar_url?: string | null
+          bio?: string | null
+          created_at?: string
+          email: string
+          full_name: string
+          invite_code: string
+          location: string
+          phone_number: string
+          referred_by?: string | null
+          role?: Database['public']['Enums']['user_role']
+          status?: Database['public']['Enums']['user_status']
+          updated_at?: string
+          user_id: string
+          verified?: boolean
+        }
+        Update: {
+          avatar_url?: string | null
+          bio?: string | null
+          created_at?: string
+          email?: string
+          full_name?: string
+          invite_code?: string
+          location?: string
+          phone_number?: string
+          referred_by?: string | null
+          role?: Database['public']['Enums']['user_role']
+          status?: Database['public']['Enums']['user_status']
+          updated_at?: string
+          user_id?: string
+          verified?: boolean
+        }
+        Relationships: []
       }
       virtual_accounts: {
         Row: {
@@ -569,7 +569,7 @@ export interface Database {
             foreignKeyName: 'fk_virtual_accounts_user_id'
             columns: ['user_id']
             isOneToOne: true
-            referencedRelation: 'profiles'
+            referencedRelation: 'users'
             referencedColumns: ['user_id']
           },
         ]
@@ -607,7 +607,7 @@ export interface Database {
             foreignKeyName: 'wallets_user_id_fkey'
             columns: ['user_id']
             isOneToOne: true
-            referencedRelation: 'profiles'
+            referencedRelation: 'users'
             referencedColumns: ['user_id']
           },
         ]
@@ -634,7 +634,6 @@ export interface Database {
         Args: { p_amount: number, p_user_id: string }
         Returns: number
       }
-      introspect_user_tables: { Args: never, Returns: Json }
       process_cart_checkout: {
         Args: {
           p_items: Json
@@ -662,130 +661,47 @@ export interface Database {
         }
         Returns: Json
       }
-      sync_profile_with_wallet:
-        | {
-          Args: {
-            p_avatar_url?: string
-            p_bio?: string
-            p_email: string
-            p_full_name: string
-            p_invite_code?: string
-            p_location?: string
-            p_phone?: string
-            p_profile_status?: Database['public']['Enums']['user_status']
-            p_referral_lineage?: Json
-            p_referred_by?: string
-            p_role?: Database['public']['Enums']['user_role']
-            p_user_id: string
-            p_verified?: boolean
-            p_wallet_balance?: number
-            p_wallet_currency?: string
-            p_wallet_status?: Database['public']['Enums']['user_status']
-          }
-          Returns: {
-            avatar_url: string | null
-            bio: string | null
-            created_at: string
-            email: string
-            full_name: string
-            invite_code: string
-            location: string
-            phone: string
-            referred_by: string | null
-            role: Database['public']['Enums']['user_role']
-            status: Database['public']['Enums']['user_status']
-            updated_at: string
-            user_id: string
-            verified: boolean
-          }
-          SetofOptions: {
-            from: '*'
-            to: 'profiles'
-            isOneToOne: true
-            isSetofReturn: false
-          }
+      sync_profile_with_wallet: {
+        Args: {
+          p_avatar_url?: string
+          p_bio?: string
+          p_email: string
+          p_full_name: string
+          p_invite_code?: string
+          p_location?: string
+          p_phone?: string
+          p_profile_status?: Database['public']['Enums']['user_status']
+          p_role?: Database['public']['Enums']['user_role']
+          p_used_invite_code?: string
+          p_user_id: string
+          p_verified?: boolean
+          p_wallet_balance?: number
+          p_wallet_currency?: string
+          p_wallet_status?: Database['public']['Enums']['user_status']
         }
-        | {
-          Args: {
-            p_avatar_url?: string
-            p_bio?: string
-            p_email: string
-            p_full_name: string
-            p_location?: string
-            p_phone?: string
-            p_profile_status?: Database['public']['Enums']['user_status']
-            p_referred_by?: string
-            p_role?: Database['public']['Enums']['user_role']
-            p_user_id: string
-            p_verified?: boolean
-            p_wallet_balance?: number
-            p_wallet_currency?: string
-            p_wallet_status?: Database['public']['Enums']['user_status']
-          }
-          Returns: {
-            avatar_url: string | null
-            bio: string | null
-            created_at: string
-            email: string
-            full_name: string
-            invite_code: string
-            location: string
-            phone: string
-            referred_by: string | null
-            role: Database['public']['Enums']['user_role']
-            status: Database['public']['Enums']['user_status']
-            updated_at: string
-            user_id: string
-            verified: boolean
-          }
-          SetofOptions: {
-            from: '*'
-            to: 'profiles'
-            isOneToOne: true
-            isSetofReturn: false
-          }
+        Returns: {
+          avatar_url: string | null
+          bio: string | null
+          created_at: string
+          email: string
+          full_name: string
+          invite_code: string
+          location: string
+          phone_number: string
+          referred_by: string | null
+          role: Database['public']['Enums']['user_role']
+          status: Database['public']['Enums']['user_status']
+          updated_at: string
+          user_id: string
+          verified: boolean
         }
-        | {
-          Args: {
-            p_avatar_url?: string
-            p_bio?: string
-            p_email: string
-            p_full_name: string
-            p_invite_code?: string
-            p_location?: string
-            p_phone?: string
-            p_profile_status?: Database['public']['Enums']['user_status']
-            p_role?: Database['public']['Enums']['user_role']
-            p_used_invite_code?: string
-            p_user_id: string
-            p_verified?: boolean
-            p_wallet_balance?: number
-            p_wallet_currency?: string
-            p_wallet_status?: Database['public']['Enums']['user_status']
-          }
-          Returns: {
-            avatar_url: string | null
-            bio: string | null
-            created_at: string
-            email: string
-            full_name: string
-            invite_code: string
-            location: string
-            phone: string
-            referred_by: string | null
-            role: Database['public']['Enums']['user_role']
-            status: Database['public']['Enums']['user_status']
-            updated_at: string
-            user_id: string
-            verified: boolean
-          }
-          SetofOptions: {
-            from: '*'
-            to: 'profiles'
-            isOneToOne: true
-            isSetofReturn: false
-          }
+        SetofOptions: {
+          from: '*'
+          to: 'users'
+          isOneToOne: true
+          isSetofReturn: false
         }
+      }
     }
     Enums: {
       bvn_verification_status:

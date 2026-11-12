@@ -14,7 +14,7 @@ const transactionsQuerySchema = paginationSchema.extend({
 
 export interface AdminTransactionListItem extends TransactionRow {
   wallet: Pick<WalletRow, 'balance' | 'currency'> | null
-  profile: Pick<Profile, 'full_name' | 'email' | 'phone'> | null
+  profile: Pick<Profile, 'full_name' | 'email' | 'phone_number'> | null
 }
 
 export default defineEventHandler(async (event) => {
@@ -33,10 +33,10 @@ export default defineEventHandler(async (event) => {
           balance,
           currency
         ),
-        profile:profiles!transactions_user_id_fkey (
+        profile:users!transactions_user_id_fkey (
           full_name,
           email,
-          phone
+          phone_number
         )
       `, { count: 'exact' })
       .order('created_at', { ascending: false })

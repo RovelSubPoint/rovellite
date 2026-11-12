@@ -59,7 +59,7 @@ export default defineEventHandler(async (event) => {
     const adminSupabase = createAdminSupabaseClient()
 
     const { error: updateError } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .update({ avatar_url: avatarUrl, updated_at: new Date().toISOString() })
       .eq('user_id', userId)
 

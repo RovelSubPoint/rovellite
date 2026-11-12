@@ -125,8 +125,8 @@ class Query {
       return [...db.plans.values()]
     if (this.table === 'orders')
       return db.orders
-    if (this.table === 'profiles')
-      return [{ user_id: USER, phone: '08012345678', full_name: 'Test User', email: 't@example.com' }]
+    if (this.table === 'users')
+      return [{ user_id: USER, phone_number: '+2348012345678', full_name: 'Test User', email: 't@example.com' }]
     return []
   }
 

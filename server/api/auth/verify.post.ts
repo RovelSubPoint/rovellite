@@ -19,7 +19,7 @@ export default defineEventHandler(async (event) => {
 
     // Update Supabase profile verified status
     const { data: profile, error: updateError } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .update({ verified: true })
       .eq('user_id', decodedToken.uid)
       .select('*')

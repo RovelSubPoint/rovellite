@@ -7,14 +7,14 @@ export const serviceProvider = pgEnum('service_provider', ['CORALPAY', 'SOCHITEL
 export const userRole = pgEnum('user_role', ['user', 'admin'])
 export const userStatus = pgEnum('user_status', ['active', 'suspended', 'blocked'])
 
-export const profiles = pgTable('profiles', {
+export const users = pgTable('users', {
   userId: text('user_id').primaryKey().notNull(),
   email: text().notNull(),
   fullName: text('full_name').notNull(),
   avatarUrl: text('avatar_url'),
   createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
-  phone: text().notNull(),
+  phoneNumber: text('phone_number').notNull(),
   bio: text(),
   location: text().notNull(),
   role: userRole().default('user').notNull(),
@@ -23,16 +23,16 @@ export const profiles = pgTable('profiles', {
   status: userStatus().default('active').notNull(),
   inviteCode: text('invite_code').notNull(),
 }, table => [
-  index('idx_profiles_user_id').using('btree', table.userId.asc().nullsLast().op('text_ops')),
-  unique('profiles_email_key').on(table.email),
-  unique('profiles_invite_code_key').on(table.inviteCode),
+  index('idx_users_user_id').using('btree', table.userId.asc().nullsLast().op('text_ops')),
+  unique('users_email_key').on(table.email),
+  unique('users_invite_code_key').on(table.inviteCode),
   // No policies: RLS denies anon/authenticated entirely. All access is server-side
   // with the service role (bypasses RLS); the browser reads via GET /api/auth/user.
   // Regex backslashes are doubled: in a template literal `\.` would silently become `.`
   check('email_format_check', sql`email ~* '^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$'::text`),
   check('full_name_requirements', sql`(char_length(full_name) >= 6) AND (char_length(full_name) <= 50) AND (full_name ~ '^[a-z\\s\\-]+$'::text)`),
   check('location_must_be_nigeria', sql`location = 'Nigeria'::text`),
-  check('phone_format_check', sql`phone ~ '^\\+234\\d{10}$'::text`),
+  check('phone_format_check', sql`phone_number ~ '^\\+234\\d{10}$'::text`),
 ]).enableRLS()
 
 export const referrals = pgTable('referrals', {
@@ -45,12 +45,12 @@ export const referrals = pgTable('referrals', {
   index('referrals_inviter_user_id_idx').using('btree', table.inviterUserId.asc().nullsLast().op('text_ops')),
   foreignKey({
     columns: [table.inviterUserId],
-    foreignColumns: [profiles.userId],
+    foreignColumns: [users.userId],
     name: 'referrals_inviter_user_id_fkey',
   }).onDelete('cascade'),
   foreignKey({
     columns: [table.referredUserId],
-    foreignColumns: [profiles.userId],
+    foreignColumns: [users.userId],
     name: 'referrals_referred_user_id_fkey',
   }).onDelete('cascade'),
   unique('referrals_referred_user_id_key').on(table.referredUserId),
@@ -69,7 +69,7 @@ export const wallets = pgTable('wallets', {
   index('idx_wallets_user_id').using('btree', table.userId.asc().nullsLast().op('text_ops')),
   foreignKey({
     columns: [table.userId],
-    foreignColumns: [profiles.userId],
+    foreignColumns: [users.userId],
     name: 'wallets_user_id_fkey',
   }).onDelete('cascade'),
   unique('unique_wallet_user').on(table.id, table.userId),
@@ -143,7 +143,7 @@ export const virtualAccounts = pgTable('virtual_accounts', {
   index('idx_virtual_accounts_va_no').using('btree', table.virtualAccountNo.asc().nullsLast().op('text_ops')),
   foreignKey({
     columns: [table.userId],
-    foreignColumns: [profiles.userId],
+    foreignColumns: [users.userId],
     name: 'fk_virtual_accounts_user_id',
   }).onDelete('cascade'),
   unique('virtual_accounts_user_id_key').on(table.userId),
@@ -173,7 +173,7 @@ export const transactions = pgTable('transactions', {
   }).onDelete('cascade'),
   foreignKey({
     columns: [table.userId],
-    foreignColumns: [profiles.userId],
+    foreignColumns: [users.userId],
     name: 'transactions_user_id_fkey',
   }).onDelete('cascade'),
   foreignKey({
@@ -239,7 +239,7 @@ export const bvnVerifications = pgTable('bvn_verifications', {
   index('idx_bvn_verifications_user_id').using('btree', table.userId.asc().nullsLast().op('text_ops')),
   foreignKey({
     columns: [table.userId],
-    foreignColumns: [profiles.userId],
+    foreignColumns: [users.userId],
     name: 'bvn_verifications_user_id_fkey',
   }).onDelete('cascade'),
   unique('unique_user_bvn').on(table.userId),
@@ -271,7 +271,7 @@ export const orders = pgTable('orders', {
   }),
   foreignKey({
     columns: [table.userId],
-    foreignColumns: [profiles.userId],
+    foreignColumns: [users.userId],
     name: 'orders_user_id_fkey',
   }),
   unique('orders_idempotency_key_key').on(table.idempotencyKey),

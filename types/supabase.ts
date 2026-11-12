@@ -2,10 +2,10 @@ import type { Enums, Json, Tables, TablesInsert, TablesUpdate } from './supabase
 
 // TABLE ROW TYPES
 //
-// profiles table
-export type Profile = Tables<'profiles'>
-export type ProfileInsert = TablesInsert<'profiles'>
-export type ProfileUpdate = TablesUpdate<'profiles'>
+// users table
+export type Profile = Tables<'users'>
+export type ProfileInsert = TablesInsert<'users'>
+export type ProfileUpdate = TablesUpdate<'users'>
 export type UserRole = Enums<'user_role'>
 export type UserStatus = Enums<'user_status'>
 
@@ -159,7 +159,7 @@ export interface Database {
             foreignKeyName: 'bvn_verifications_user_id_fkey'
             columns: ['user_id']
             isOneToOne: true
-            referencedRelation: 'profiles'
+            referencedRelation: 'users'
             referencedColumns: ['user_id']
           },
         ]

@@ -13,7 +13,7 @@ export default defineEventHandler(async (event) => {
   try {
     // Fetch Supabase profile using UID from claims
     const { data } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .select('*')
       .eq('user_id', decodedClaims.uid)
       .single()

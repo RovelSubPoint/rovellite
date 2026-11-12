@@ -20,7 +20,7 @@ export default defineEventHandler(async (event) => {
 
     // Update the Single Source of Truth (Supabase)
     const { error: dbError } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .update({ role: newRole })
       .eq('user_id', targetUserId)
 

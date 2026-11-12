@@ -18,7 +18,7 @@ export default defineEventHandler(async (event) => {
 
     // Fetch all user profiles with their wallet info
     const { data, error, count } = await adminSupabase
-      .from('profiles')
+      .from('users')
       .select(`
         *,
         wallet:wallets!wallets_user_id_fkey (
