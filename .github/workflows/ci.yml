@@ -25,13 +25,18 @@ jobs:
           cache: pnpm
 
       - name: Install dependencies
+        id: install
         run: pnpm install
 
+      # Each check runs once install succeeds, so a Lint failure no longer hides
+      # Typecheck/Test results. Any failing step still fails the job.
       - name: Lint
         run: pnpm run lint
 
       - name: Typecheck
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run typecheck
 
       - name: Test
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: pnpm run test
