@@ -235,23 +235,34 @@ always computed fresh so a cached entry can't hand back a stale expiry).
 
 ## 📦 Fulfillment — `server/tasks/fulfill.ts`
 
-Not a stub. Real CoralPay dispatch with ISO 8583 handling.
+Not a stub. Real CoralPay dispatch with ISO 8583 handling. Business and vendor
+logic are split:
+
+- `server/tasks/fulfill.ts` — orchestrator: orders, refunds. Provider-agnostic.
+- `server/utils/fulfillment/` — `types.ts` (the `VendorAdapter` / `VendResult`
+  contract), `providers.ts` (adapters + `VENDOR_ADAPTERS` registry; the CoralPay
+  adapter reads the plan's package and the user's contact).
+- `server/utils/coralpay/vend.ts` — CoralPay vend flow: dispatch, requery, outcome.
+  Knows nothing about orders; reports every exchange through `VendHooks`.
 
 ```
-fulfillOrder(supabase, payload)
+fulfillOrder(supabase, payload)                       ← tasks/fulfill.ts
   ├─ guard: order already COMPLETED/FAILED → return
-  ├─ CORALPAY → fulfillCoralPay()
-  │    ├─ read plan metadata.coralpay.packageSlug (throws if missing)
-  │    ├─ read users row (phone_number + email required by the vendor)
-  │    ├─ save vendor_request, POST /transactions/process-payment
-  │    │    └─ throws CoralPayOutcomeUnknownError (timeout / network / HTTP) → POLL
-  │    └─ interpretResponse(response, paymentReference) — vendStatus + statusCode (VAS API v1.9.3):
-  │         00 + CONFIRMED (+ same ref)          → COMPLETE → mark COMPLETED + vendor_tx_id + fulfillment_token
-  │         09/68/25/96, PENDING/AWAITING_…,
-  │         unknown, conflicting, ref mismatch   → POLL     → pollUntilSettled(): payment-lookup at 10s, 20s, 40s, 80s
-  │         06 / FAILED (all signals agree)      → FAIL     → throw VendorRejectedError
-  ├─ SOCHITEL → throws "not yet implemented" (deliberate: never fake a completion)
-  └─ catch → rollbackOrder() → reverse_subscription_debit RPC
+  ├─ VENDOR_ADAPTERS[serviceProvider].vend(...)        ← fulfillment/providers.ts
+  │    CORALPAY: read metadata.coralpay.packageSlug + users row (phone_number, email)
+  │      └─ vendCoralPay()                             ← coralpay/vend.ts
+  │           ├─ hooks.onRequest → vendor_request; POST /transactions/process-payment
+  │           │    └─ CoralPayOutcomeUnknownError (timeout / network / HTTP) → requery
+  │           └─ interpretResponse(response, paymentReference) — vendStatus + statusCode:
+  │                00 + CONFIRMED (+ same ref)          → SUCCESS
+  │                09/68/25/96, PENDING/AWAITING_…,
+  │                unknown, conflicting, ref mismatch   → requery payment-lookup at 10s, 20s, 40s, 80s
+  │                06 / FAILED (all signals agree)      → FAILED
+  │                requeries exhausted                  → PENDING
+  │    SOCHITEL: throws "not yet implemented" (deliberate: never fake a completion)
+  ├─ SUCCESS → COMPLETED + vendor_tx_id + fulfillment_token (a failed write is flagged, never refunded)
+  ├─ PENDING → flagged for reconciliation
+  └─ FAILED, or a throw before dispatch → rollbackOrder() → reverse_subscription_debit RPC
 ```
 
 **The rule that must not be broken:** when the vendor outcome is not definitely
@@ -261,7 +272,8 @@ vendor may still settle and the user would be paid twice. That covers polling
 exhausted, an unknown/empty response code, and any failure after
 `process-payment` was dispatched (`CoralPayOutcomeUnknownError`). Only errors
 before dispatch (bad payload, missing credentials) and a definite rejection
-(`VendorRejectedError`) reach rollback.
+(`VendResult.status === 'FAILED'`) reach rollback. A new vendor adapter must keep
+this rule: throw only before dispatch, otherwise return a `VendResult`.
 
 Every vendor interaction (payment reply, each lookup, or the transport error) is
 recorded in `orders.vendor_response` (`stage`, `attempt`, `responseCode`, `error`), so a
@@ -398,7 +410,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 pnpm dev            # Nuxt dev server
 pnpm lint           # eslint (antfu config, stylistic on)
 pnpm typecheck      # vue-tsc
-pnpm test           # node:test — taxonomy, checkout pricing, CoralPay service (server/tests/); also run in CI
+pnpm test           # node:test — taxonomy, checkout pricing, CoralPay service, fulfillment (server/tests/); also run in CI
 pnpm db:types       # regenerate types/supabase-schema.ts from the linked project (formatted)
 pnpm db:generate    # schema.ts change → new SQL migration in server/database/migrations/
 pnpm db:new-sql --name=x  # empty migration for RPCs / functions / backfills

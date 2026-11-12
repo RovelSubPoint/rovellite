@@ -1,14 +1,7 @@
 import type { Json } from '~~/types/supabase-schema'
-import type { createAdminSupabaseClient } from '#server/utils/supabase'
-import type { CoralPayBaseResponse, CoralPayTransactionData } from '#shared/types/coralpay'
+import type { Supabase, VendHooks, VendorAdapter, VendorInteraction, VendResult } from '#server/utils/fulfillment/types'
 import { z } from 'zod'
-import {
-  CoralPayOutcomeUnknownError,
-  extractVendToken,
-  interpretResponse,
-  paymentLookup,
-  processPayment,
-} from '#server/utils/coralpay-service'
+import { VENDOR_ADAPTERS } from '#server/utils/fulfillment/providers'
 
 // Schema & Types
 export const fulfillmentPayloadSchema = z.object({
@@ -23,55 +16,19 @@ export const fulfillmentPayloadSchema = z.object({
 
 export type FulfillmentPayload = z.infer<typeof fulfillmentPayloadSchema>
 
-// Typed shape for CoralPay plan metadata
-interface CoralPayPlanMetadata {
-  coralpay?: { packageSlug?: string }
-  packageSlug?: string
-}
-
-// Exponential Backoff Config
-/** Delays in milliseconds for polling pending transactions (09/68) */
-const POLL_DELAYS_MS = [10_000, 20_000, 40_000, 80_000] as const
-const MAX_POLL_ATTEMPTS = POLL_DELAYS_MS.length
-
 const PENDING_RECONCILIATION_MESSAGE = 'Vendor outcome unknown; awaiting reconciliation'
 
-/** A definite vendor rejection — the only error that may trigger a refund. */
-class VendorRejectedError extends Error {
-  constructor(message: string, readonly code: string) {
-    super(message)
-    this.name = 'VendorRejectedError'
-  }
-}
+// Order Persistence
 
-/** Reads a string field from vendor JSON without casting to `any`. */
-function readString(data: Record<string, Json>, key: string): string | null {
-  const value = data[key]
-  return typeof value === 'string' && value.length > 0 ? value : null
-}
-
-// Shared DB Helper
-
-/**
- * Marks an order as COMPLETED and saves vendor response data.
- * Extracted to eliminate duplication across provider handlers.
- */
-async function markOrderCompleted(
-  supabase: ReturnType<typeof createAdminSupabaseClient>,
-  orderId: string,
-  vendorResponse: Record<string, Json>,
-  extras?: {
-    vendor_tx_id?: string | null
-    fulfillment_token?: string | null
-  },
-): Promise<void> {
+/** Marks an order as COMPLETED and saves the vendor's success payload. */
+async function markOrderCompleted(supabase: Supabase, orderId: string, result: VendResult): Promise<void> {
   const { error: updateError } = await supabase
     .from('orders')
     .update({
       status: 'COMPLETED',
-      vendor_response: vendorResponse,
-      vendor_tx_id: extras?.vendor_tx_id ?? null,
-      fulfillment_token: extras?.fulfillment_token ?? null,
+      vendor_response: result.raw,
+      vendor_tx_id: result.vendorTxId,
+      fulfillment_token: result.token,
       updated_at: new Date().toISOString(),
     })
     .eq('id', orderId)
@@ -82,220 +39,64 @@ async function markOrderCompleted(
   }
 }
 
-/** The parts of a CoralPay envelope worth keeping on the order. */
-function pickVendorFields(response: CoralPayBaseResponse<CoralPayTransactionData>) {
-  return { responseCode: response.responseCode, message: response.message, responseData: response.responseData }
-}
-
-/**
- * Records the latest vendor interaction on the order, whatever its outcome, so
- * a PENDING or FAILED order shows what CoralPay actually said (or that no
- * answer came back). Best effort: a failed write is logged, never thrown.
- */
-async function recordVendorResponse(
-  supabase: ReturnType<typeof createAdminSupabaseClient>,
-  orderId: string,
-  stage: 'process-payment' | 'payment-lookup',
-  outcome: { responseCode?: string, message?: string, responseData?: unknown, error?: string },
-  attempt?: number,
-): Promise<void> {
-  const vendorResponse = {
-    stage,
-    ...(attempt !== undefined ? { attempt } : {}),
-    responseCode: outcome.responseCode ?? null,
-    message: outcome.message ?? null,
-    responseData: (outcome.responseData ?? null) as Json,
-    error: outcome.error ?? null,
-    recordedAt: new Date().toISOString(),
-  }
-  const { error } = await supabase
+/** Leaves the order PENDING_FULFILLMENT, flagged for reconciliation via /api/admin/coral-pay/payment-lookup. */
+async function flagForReconciliation(supabase: Supabase, orderId: string): Promise<void> {
+  const { error: flagError } = await supabase
     .from('orders')
-    .update({ vendor_response: vendorResponse })
+    .update({ error_message: PENDING_RECONCILIATION_MESSAGE, updated_at: new Date().toISOString() })
     .eq('id', orderId)
-  if (error) {
-    console.error('[fulfillment] Failed to record vendor response:', { orderId, stage, error: error.message })
+  if (flagError) {
+    console.error('[fulfillment] Failed to flag order for reconciliation:', { orderId, error: flagError.message })
   }
 }
 
 /**
- * Polls CoralPay payment-lookup with exponential backoff until the payment settles.
- * - Returns the vendor data on success.
- * - Throws `VendorRejectedError` only on a definite failure (06 / vendStatus FAILED).
- *   25 ("not found" yet) and 96 (lookup errored) keep polling.
- * - Returns null when polling is exhausted — the caller must leave the order
- *   PENDING_FULFILLMENT for manual reconciliation. Never auto-reverse.
- * Any other error (network, timeout, lookup system error) is transient: keep polling.
+ * Persistence hooks for the vendor adapter: the request before dispatch, and
+ * every vendor exchange whatever its outcome, so a PENDING or FAILED order
+ * shows what the vendor last said. Best effort: failed writes are logged, never thrown.
  */
-async function pollUntilSettled(
-  supabase: ReturnType<typeof createAdminSupabaseClient>,
-  orderId: string,
-): Promise<Record<string, Json> | null> {
-  for (let attempt = 0; attempt < MAX_POLL_ATTEMPTS; attempt++) {
-    const delay = POLL_DELAYS_MS[attempt]!
-    await new Promise(resolve => setTimeout(resolve, delay))
-
-    try {
-      const paymentReference = `ref_${orderId}`
-      const lookupResponse = await paymentLookup({ paymentReference })
-      const lookup = interpretResponse(lookupResponse, paymentReference)
-      await recordVendorResponse(supabase, orderId, 'payment-lookup', pickVendorFields(lookupResponse), attempt + 1)
-
-      if (lookup.action === 'COMPLETE') {
-        return lookupResponse.responseData as Record<string, Json>
+function orderVendHooks(supabase: Supabase, orderId: string): VendHooks {
+  return {
+    async onRequest(request) {
+      const { error } = await supabase.from('orders').update({ vendor_request: request }).eq('id', orderId)
+      if (error) {
+        console.error('[fulfillment] Failed to save vendor request:', { orderId, error: error.message })
       }
-
-      if (lookup.action === 'FAIL') {
-        throw new VendorRejectedError(
-          lookup.customerMessage || lookup.message || `Transaction failed with code: ${lookup.code}`,
-          lookup.code,
-        )
+    },
+    async onVendorResponse(interaction: VendorInteraction) {
+      const vendorResponse = {
+        stage: interaction.stage,
+        ...(interaction.attempt !== undefined ? { attempt: interaction.attempt } : {}),
+        responseCode: interaction.responseCode ?? null,
+        message: interaction.message ?? null,
+        responseData: (interaction.responseData ?? null) as Json,
+        error: interaction.error ?? null,
+        recordedAt: new Date().toISOString(),
       }
-      // POLL → try again
-    }
-    catch (pollError) {
-      if (pollError instanceof VendorRejectedError) {
-        throw pollError
+      const { error } = await supabase.from('orders').update({ vendor_response: vendorResponse }).eq('id', orderId)
+      if (error) {
+        console.error('[fulfillment] Failed to record vendor response:', { orderId, stage: interaction.stage, error: error.message })
       }
-      // Keep the underlying cause (e.g. "fetch failed", timeout) — the wrapper message alone hides it
-      const cause = pollError instanceof Error && pollError.cause instanceof Error ? `: ${pollError.cause.message}` : ''
-      const message = `${pollError instanceof Error ? pollError.message : String(pollError)}${cause}`
-      await recordVendorResponse(supabase, orderId, 'payment-lookup', { error: message }, attempt + 1)
-      console.warn(`[fulfillment] Poll attempt ${attempt + 1} for order ${orderId} failed transiently:`, pollError instanceof Error ? pollError.message : pollError)
-    }
+    },
   }
-
-  return null
-}
-
-// Provider Handlers
-/**
- * Handles CoralPay fulfillment:
- * - Fetches plan metadata + user profile
- * - Dispatches payment, interprets ISO 8583 response
- * - Polls with exponential backoff on 09/68
- * - Returns vendorResponse on success, throws on failure, returns null on exhausted poll
- */
-async function fulfillCoralPay(
-  supabase: ReturnType<typeof createAdminSupabaseClient>,
-  payload: FulfillmentPayload,
-): Promise<Record<string, Json> | null> {
-  const { orderId, userId, planId, targetIdentifier, amount } = payload
-
-  // Fetch Plan Metadata
-  const { data: plan, error: planError } = await supabase
-    .from('subscription_plans')
-    .select('metadata')
-    .eq('id', planId)
-    .single()
-
-  if (planError || !plan) {
-    throw new Error(planError?.message || 'Subscription plan metadata not found')
-  }
-
-  const metadata = (plan.metadata || {}) as CoralPayPlanMetadata
-  const packageSlug = metadata?.coralpay?.packageSlug || metadata?.packageSlug
-  if (!packageSlug) {
-    throw new Error(`Plan ${planId} is missing coralpay.packageSlug in metadata`)
-  }
-
-  // Fetch User Profile
-  const { data: profile, error: profileError } = await supabase
-    .from('users')
-    .select('phone_number, full_name, email')
-    .eq('user_id', userId)
-    .single()
-
-  if (profileError || !profile) {
-    throw new Error(`User profile not found for userId: ${userId}`)
-  }
-
-  if (!profile.phone_number || !profile.email) {
-    throw new Error(`User profile for ${userId} is missing required phone or email for vendor dispatch`)
-  }
-
-  const paymentPayload = {
-    paymentReference: `ref_${orderId}`,
-    customerId: targetIdentifier,
-    packageSlug,
-    channel: 'WEB' as const,
-    amount,
-    customerName: profile.full_name || 'Unknown Customer',
-    phoneNumber: profile.phone_number,
-    email: profile.email,
-  }
-
-  // Save vendor request to order
-  await supabase
-    .from('orders')
-    .update({ vendor_request: paymentPayload })
-    .eq('id', orderId)
-
-  // Dispatch to CoralPay
-  let cpResponse: Awaited<ReturnType<typeof processPayment>>
-  try {
-    cpResponse = await processPayment(paymentPayload)
-  }
-  catch (error) {
-    if (error instanceof CoralPayOutcomeUnknownError) {
-      // The request may have reached CoralPay — find out instead of refunding
-      console.warn(`[fulfillment] Outcome unknown for order ${orderId}; polling payment-lookup.`)
-      const cause = error.cause instanceof Error ? error.cause.message : String(error.cause ?? error.message)
-      await recordVendorResponse(supabase, orderId, 'process-payment', { error: `Outcome unknown: ${cause}` })
-      return pollUntilSettled(supabase, orderId)
-    }
-    throw error
-  }
-
-  const interpretation = interpretResponse(cpResponse, paymentPayload.paymentReference)
-  await recordVendorResponse(supabase, orderId, 'process-payment', pickVendorFields(cpResponse))
-
-  if (interpretation.action === 'COMPLETE') {
-    return cpResponse.responseData as Record<string, Json>
-  }
-
-  if (interpretation.action === 'POLL') {
-    // pending (09/68, PENDING/AWAITING_SERVICE_PROVIDER), 25/96, unknown or conflicting
-    return pollUntilSettled(supabase, orderId)
-  }
-
-  // action === 'FAIL' (06 / vendStatus FAILED on the payment itself)
-  throw new VendorRejectedError(
-    interpretation.customerMessage
-    || interpretation.message
-    || `Vendor rejected with code: ${interpretation.code}`,
-    interpretation.code,
-  )
-}
-
-/**
- * Handles Sochitel fulfillment.
- * Not yet implemented — throws to prevent silent fake completions.
- */
-async function fulfillSochitel(
-  _supabase: ReturnType<typeof createAdminSupabaseClient>,
-  _payload: FulfillmentPayload,
-): Promise<Record<string, Json>> {
-  // TODO: Implement Sochitel client integration
-  // vendorResponse = await sochitelClient.purchase({ ... })
-  throw new Error('SOCHITEL fulfillment is not yet implemented')
 }
 
 // Main Orchestrator
 
 /**
- * Background fulfillment worker that dispatches subscription orders
- * to the appropriate third-party vendor API (CoralPay / Sochitel).
+ * Background fulfillment worker: hands a PENDING order to its vendor adapter
+ * (CoralPay / Sochitel) and applies the result. Vendor rules live in the adapter.
  *
- * On success → marks order COMPLETED with vendor response.
- * On pending (09/68), 25/96, an unknown code, or an unknown outcome (timeout / network /
- *   HTTP error after dispatch) → polls with exponential backoff. If still unsettled,
- *   leaves order as PENDING_FULFILLMENT with a reconciliation flag (NEVER auto-reverses).
- * On a definite failure (06 / vendStatus FAILED, on the payment or a lookup) → rolls back:
- *   marks order FAILED, refunds wallet, logs CREDIT transaction.
+ * SUCCESS → order COMPLETED with the vendor payload.
+ * PENDING → outcome not definitely known: left PENDING_FULFILLMENT with a
+ *   reconciliation flag (NEVER auto-reversed — the vendor may still settle).
+ * FAILED, or an error before dispatch → rolled back: order FAILED, wallet
+ *   refunded, CREDIT transaction logged.
  */
 export async function fulfillOrder(
-  supabase: ReturnType<typeof createAdminSupabaseClient>,
+  supabase: Supabase,
   payload: FulfillmentPayload,
+  adapters: Readonly<Record<string, VendorAdapter>> = VENDOR_ADAPTERS,
 ): Promise<void> {
   const validatedPayload = fulfillmentPayloadSchema.parse(payload)
   const { orderId, userId, amount, serviceProvider } = validatedPayload
@@ -312,44 +113,42 @@ export async function fulfillOrder(
     return
   }
 
+  let result: VendResult
   try {
-    let vendorResponse: Record<string, Json> | null = null
-
-    if (serviceProvider === 'CORALPAY') {
-      vendorResponse = await fulfillCoralPay(supabase, validatedPayload)
-    }
-    else if (serviceProvider === 'SOCHITEL') {
-      vendorResponse = await fulfillSochitel(supabase, validatedPayload)
-    }
-    else {
+    const adapter = adapters[serviceProvider]
+    if (!adapter) {
       throw new Error(`Unknown service provider: ${serviceProvider}`)
     }
-
-    // null = outcome still unknown after polling → leave as PENDING_FULFILLMENT.
-    // Flag it so admins can reconcile via /api/admin/coral-pay/payment-lookup.
-    if (vendorResponse === null) {
-      console.warn(`[fulfillment] Polling exhausted for order ${orderId}. Left as PENDING_FULFILLMENT.`)
-      const { error: flagError } = await supabase
-        .from('orders')
-        .update({ error_message: PENDING_RECONCILIATION_MESSAGE, updated_at: new Date().toISOString() })
-        .eq('id', orderId)
-      if (flagError) {
-        console.error('[fulfillment] Failed to flag order for reconciliation:', { orderId, error: flagError.message })
-      }
-      return
-    }
-
-    await markOrderCompleted(supabase, orderId, vendorResponse, {
-      vendor_tx_id: readString(vendorResponse, 'transactionId'),
-      fulfillment_token: extractVendToken(vendorResponse as CoralPayTransactionData) ?? null,
-    })
+    result = await adapter.vend(supabase, validatedPayload, orderVendHooks(supabase, orderId))
   }
   catch (error) {
+    // Thrown before anything reached the vendor — safe to refund
     const message = error instanceof Error ? error.message : String(error)
-    console.error('[fulfillment] Vendor fulfillment failed:', { orderId, error: message })
-
+    console.error('[fulfillment] Vendor fulfillment failed before dispatch:', { orderId, error: message })
     await rollbackOrder(supabase, orderId, userId, amount, message)
+    return
   }
+
+  if (result.status === 'SUCCESS') {
+    // Value was delivered: a failed status write must never refund — leave it for reconciliation
+    try {
+      await markOrderCompleted(supabase, orderId, result)
+    }
+    catch {
+      await flagForReconciliation(supabase, orderId)
+    }
+    return
+  }
+
+  if (result.status === 'PENDING') {
+    console.warn(`[fulfillment] Outcome unknown for order ${orderId} (${result.reason}). Left as PENDING_FULFILLMENT.`)
+    await flagForReconciliation(supabase, orderId)
+    return
+  }
+
+  const reason = result.reason || 'Vendor rejected the transaction'
+  console.error('[fulfillment] Vendor rejected order:', { orderId, error: reason })
+  await rollbackOrder(supabase, orderId, userId, amount, reason)
 }
 
 // Rollback Helper
@@ -359,7 +158,7 @@ export async function fulfillOrder(
  * Marks order FAILED and logs a CREDIT transaction.
  */
 async function rollbackOrder(
-  supabase: ReturnType<typeof createAdminSupabaseClient>,
+  supabase: Supabase,
   orderId: string,
   userId: string,
   amount: number,
