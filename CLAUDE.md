@@ -44,7 +44,7 @@ const userId = event.context.user?.uid // 1. session cookie
 ```
 
 1. **Session cookie** — `__session`, httpOnly, `sameSite: lax`, 14-day sliding window.
-   Minted by `createAndSetFirebaseSessionCookie()` on login/verify/sync-user.
+   Minted by `createAndSetFirebaseSessionCookie()` on login/verify.
    `01.auth-refresh.ts` verifies it on every request (with revocation check), re-sets
    the cookie to slide the window, and attaches the decoded claims to
    `event.context.user`. On failure it clears the cookie and returns JSON only for
@@ -159,7 +159,7 @@ record the baseline as applied.
 
 | RPC | Called from | Does |
 |---|---|---|
-| `sync_profile_with_wallet` | signup, sync-user | creates profile + wallet together |
+| `sync_profile_with_wallet` | signup | creates profile + wallet together |
 | `process_subscription_debit` | checkout, subscribe | debits wallet, creates one PENDING order |
 | `process_cart_checkout` | checkout (cart path) | debits once for N items, creates N orders |
 | `reverse_subscription_debit` | `tasks/fulfill.ts` rollback | marks order FAILED, refunds, logs CREDIT txn |
