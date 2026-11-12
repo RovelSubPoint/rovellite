@@ -125,6 +125,8 @@ async function handleSubscriptionCheckout(
   const orderResult = result.data as Record<string, unknown>
   // The one amount used for the debit, the order, fulfillment and the response
   const finalAmount = Number(orderResult.validated_amount)
+  // The recipient as validated and stored on the order (telco numbers normalised)
+  const finalTarget = String(orderResult.validated_target)
 
   // If this was a duplicate idempotency key, return the existing order
   if (orderResult.already_processed) {
@@ -144,7 +146,7 @@ async function handleSubscriptionCheckout(
     orderId: orderResult.order_id as string,
     userId,
     planId: payload.subscriptionPlanId,
-    targetIdentifier: payload.targetIdentifier,
+    targetIdentifier: finalTarget,
     amount: finalAmount,
     serviceProvider: orderResult.service_provider as string,
     planName: orderResult.plan_name as string,
@@ -170,7 +172,7 @@ async function handleSubscriptionCheckout(
       amount: finalAmount,
       planName: orderResult.plan_name,
       serviceProvider: orderResult.service_provider,
-      targetIdentifier: payload.targetIdentifier,
+      targetIdentifier: finalTarget,
     },
     'Checkout order accepted. Fulfillment in progress.',
   )

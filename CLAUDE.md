@@ -194,6 +194,15 @@ order, transaction row, CoralPay request and response. Money is compared in inte
 kobo (`toKobo`). The RPC charges `p_amount` when given, so a client amount must never
 reach it unvalidated.
 
+**Recipient rule — `utils/checkout-recipient.ts`.** `resolveCheckoutTarget()` runs
+next to the pricing rule, before the RPC. Plans whose biller is `category = 'telco'`
+(airtime/data on MTN/Airtel/Glo/9mobile) need a Nigerian mobile number in any
+common format, normalised to local `0803xxxxxxx` (`normalizeNgMobile` in
+`shared/validations/phone.ts`, which also holds signup's `+234` cleanup); anything
+else is a 400 and nothing is charged. Other plans (ISP account ids, meters,
+smartcards) pass through trimmed. The normalised value is stored on the order,
+returned as `validated_target`, and is what the routes fulfil to.
+
 Both paths:
 
 1. Validate with Zod (`.refine()` enforces the either/or and the conditional requirements).

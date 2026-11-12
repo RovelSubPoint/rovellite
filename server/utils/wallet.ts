@@ -4,6 +4,7 @@ import type { Database } from '../../types/supabase-schema'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { isTransientDbError, loadCheckoutPlans, resolveCheckoutAmount, toKobo } from './checkout-pricing'
+import { resolveCheckoutTarget } from './checkout-recipient'
 import { handleUtilityError } from './error-handler'
 
 const userIdSchema = z.object({
@@ -184,7 +185,9 @@ async function holdMismatchedOrder(
  * The amount is NEVER taken from the client for a fixed-price plan: it is
  * resolved from the database by `resolveCheckoutAmount` before the RPC runs,
  * and that same value is passed as p_amount, returned as `validated_amount`,
- * and used for fulfillment by the caller.
+ * and used for fulfillment by the caller. Likewise the recipient: telco plans
+ * get a normalised phone number (`resolveCheckoutTarget`), returned as
+ * `validated_target` — the caller must fulfil to that, not the raw input.
  *
  * Idempotency: a replayed key returns the original order only when it matches
  * this request (same user, plan, target and amount); otherwise 409.
@@ -208,7 +211,7 @@ export async function debitRovelsubUserWallet(
       userId: validatedUserId,
       planId: validatedPlanId,
       idempotencyKey: validatedIdempotencyKey,
-      target: validatedTarget,
+      target: rawTarget,
       amount: clientAmount,
     } = walletDebitSchema.parse({
       userId,
@@ -218,9 +221,11 @@ export async function debitRovelsubUserWallet(
       amount,
     })
 
-    // Authoritative price, resolved before any money moves
+    // Authoritative price and recipient, resolved before any money moves
     const plans = await loadCheckoutPlans(supabase, [validatedPlanId])
-    const validatedAmount = resolveCheckoutAmount(plans.get(validatedPlanId)!, clientAmount)
+    const plan = plans.get(validatedPlanId)!
+    const validatedAmount = resolveCheckoutAmount(plan, clientAmount)
+    const validatedTarget = resolveCheckoutTarget(plan, rawTarget)
 
     // Block an accidental second purchase while an earlier one is still unresolved
     if (!options.allowDuplicatePending) {
@@ -275,7 +280,7 @@ export async function debitRovelsubUserWallet(
       }
 
       return apiResponse.success(
-        { ...orderResult, amount: Number(existing.amount), validated_amount: validatedAmount },
+        { ...orderResult, amount: Number(existing.amount), validated_amount: validatedAmount, validated_target: validatedTarget },
         'Order was already processed (idempotency)',
       )
     }
@@ -288,7 +293,7 @@ export async function debitRovelsubUserWallet(
     }
 
     return apiResponse.success(
-      { ...orderResult, validated_amount: validatedAmount },
+      { ...orderResult, validated_amount: validatedAmount, validated_target: validatedTarget },
       'Wallet debited successfully',
     )
   }
@@ -370,11 +375,12 @@ export async function debitRovelsubCartCheckout(
       items,
     })
 
-    // Authoritative prices, resolved before any money moves
+    // Authoritative prices and recipients, resolved before any money moves
     const plans = await loadCheckoutPlans(supabase, parsedItems.map(i => i.plan_id))
     const validatedItems = parsedItems.map(item => ({
       ...item,
       amount: resolveCheckoutAmount(plans.get(item.plan_id)!, item.amount),
+      target: resolveCheckoutTarget(plans.get(item.plan_id)!, item.target),
     }))
 
     const validatedTotalKobo = validatedItems.reduce((sum, i) => sum + toKobo(i.amount), 0)
