@@ -42,8 +42,12 @@ export class CoralPayOutcomeUnknownError extends Error {
 
 // Configuration
 
+/** VAS API sandbox — the doc's base URL, for integration testing only */
+const CORALPAY_SANDBOX_BASE_URL = 'https://sandbox1.coralpay.com/coralpay-vas/api'
+const TRAILING_SLASHES = /\/+$/
+
 function getCoralPayConfig() {
-  const { CORALPAY_USERNAME, CORALPAY_PASSWORD } = useRuntimeConfig()
+  const { CORALPAY_USERNAME, CORALPAY_PASSWORD, CORALPAY_BASE_URL } = useRuntimeConfig()
 
   if (!CORALPAY_USERNAME || !CORALPAY_PASSWORD) {
     throw createError({
@@ -53,7 +57,7 @@ function getCoralPayConfig() {
   }
 
   return {
-    baseUrl: 'https://sandbox1.coralpay.com/coralpay-vas/api',
+    baseUrl: (CORALPAY_BASE_URL || CORALPAY_SANDBOX_BASE_URL).replace(TRAILING_SLASHES, ''),
     credentials: Buffer.Buffer.from(`${CORALPAY_USERNAME}:${CORALPAY_PASSWORD}`).toString('base64'),
   }
 }

@@ -74,6 +74,8 @@ export default defineNuxtConfig({
     siteUrl: process.env.NUXT_SITE_URL ?? '',
     CORALPAY_USERNAME: process.env.CORALPAY_USERNAME,
     CORALPAY_PASSWORD: process.env.CORALPAY_PASSWORD,
+    // Unset → sandbox (see coralpay-service.ts); CoralPay issues the prod URL at go-live
+    CORALPAY_BASE_URL: process.env.CORALPAY_BASE_URL,
     SECRET_KEY: process.env.PAYSTACK_SECRET_KEY,
     // PALMPAY_BACKEND_PUBLIC_KEY: process.env.PALMPAY_BACKEND_PUBLIC_KEY,
     palmpayAppId: process.env.PALMPAY_APP_ID ?? '',

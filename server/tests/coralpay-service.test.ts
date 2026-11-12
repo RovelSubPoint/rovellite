@@ -212,6 +212,15 @@ describe('processPayment', () => {
     await assert.rejects(processPayment({ ...PAYMENT, channel: 'FAX' as any }), { name: 'ZodError' })
   })
 
+  it('cORALPAY_BASE_URL unset → sandbox; set → override (trailing slash trimmed)', async () => {
+    replies = [reply('00'), reply('00')]
+    await processPayment(PAYMENT)
+    config = { ...config, CORALPAY_BASE_URL: 'https://vas.example.com/coralpay-vas/api/' }
+    await processPayment(PAYMENT)
+    assert.equal(calls[0]!.url, 'https://sandbox1.coralpay.com/coralpay-vas/api/transactions/process-payment')
+    assert.equal(calls[1]!.url, 'https://vas.example.com/coralpay-vas/api/transactions/process-payment')
+  })
+
   it('is never cached: two calls → two vendor requests', async () => {
     replies = [reply('00'), reply('00')]
     await processPayment(PAYMENT)
