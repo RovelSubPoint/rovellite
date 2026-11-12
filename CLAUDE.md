@@ -32,7 +32,7 @@ All three appear in the codebase; `#server` / `#shared` are preferred for new co
 
 ## 🔐 Authentication
 
-Firebase Auth is the identity provider; Supabase `profiles` is the source of truth
+Firebase Auth is the identity provider; Supabase `users` is the source of truth
 for role and verification state. **There is no Supabase Auth** — the server always
 talks to Supabase with the service-role key.
 
@@ -53,7 +53,7 @@ const userId = event.context.user?.uid // 1. session cookie
    `verifyAuthToken()` in `server/utils/auth-verifier.ts`. Throws 401 on a bad header
    or an invalid token.
 
-**Roles.** `user | admin`, stored in `profiles.role`, mirrored into Firebase custom
+**Roles.** `user | admin`, stored in `users.role`, mirrored into Firebase custom
 claims. `login.post.ts` re-syncs the claim whenever it drifts from the DB;
 `admin/update-role.post.ts` updates the DB, sets the claim, and revokes refresh
 tokens so the change takes effect immediately. `event.context.user.role` is typed via
@@ -124,7 +124,7 @@ hand-written `0001`–`0005` (already applied via the console) are kept in
 `server/database/legacy/` for history only.
 
 1. Edit `schema.ts` (tables, columns, indexes, enums) → `pnpm db:generate`, review the SQL.
-   For functions/RPCs/backfills: `pnpm db:new-sql -- --name=<name>` and write the SQL.
+   For functions/RPCs/backfills: `pnpm db:new-sql --name=<name>` and write the SQL.
 2. `pnpm db:migrate:local` (Postgres.app, `rovellite_dev`; `pnpm db:local:reset` rebuilds it).
 3. `pnpm db:sync` — migrate `DATABASE_URL` (staging) + regenerate `types/supabase-schema.ts`.
 4. Commit schema + migration + types together. Prod: `DATABASE_URL=<prod> pnpm db:migrate`.
@@ -134,7 +134,20 @@ one); never `drizzle-kit push` to a shared DB; `DATABASE_URL` must be the direct
 connection (5432), not the pooler. `pnpm db:baseline` runs once per pre-existing DB to
 record the baseline as applied.
 
-**Tables:** `profiles`, `wallets`, `virtual_accounts`, `bvn_verifications`,
+- History is in `drizzle.rovel_sub_point_migration` (set in `drizzle.config.ts` and
+  `mark-baseline.ts`; staging's default `drizzle.__drizzle_migrations` holds an
+  unrelated 2025 row — leave it).
+- The local `.env` `DATABASE_URL` is the **shared staging** DB: `db:migrate`/`db:sync`
+  change staging immediately. Only `db:migrate:local` / `db:local:reset` are local.
+- Order: additive change (new table/column/function) → migrate first, then ship code.
+  Removal (drop column/policy/function) → ship code that stops using it, then migrate.
+- Every new table gets `.enableRLS()` and no public policies — the server uses the
+  service role; the browser never queries Supabase directly.
+- Regex in `sql\`...\`` (e.g. CHECK constraints): double the backslashes (`\\d`),
+  or the template literal silently drops them.
+- Full guide: `docs/database-workflow.md` (local only; `docs/` is gitignored).
+
+**Tables:** `users` (was `profiles`), `wallets`, `virtual_accounts`, `bvn_verifications`,
 `transactions`, `billers`, `subscription_plans`, `carts`, `cart_items`, `orders`,
 `referrals`.
 
@@ -229,7 +242,7 @@ fulfillOrder(supabase, payload)
   ├─ guard: order already COMPLETED/FAILED → return
   ├─ CORALPAY → fulfillCoralPay()
   │    ├─ read plan metadata.coralpay.packageSlug (throws if missing)
-  │    ├─ read profile (phone + email required by the vendor)
+  │    ├─ read users row (phone_number + email required by the vendor)
   │    ├─ save vendor_request, POST /transactions/process-payment
   │    │    └─ throws CoralPayOutcomeUnknownError (timeout / network / HTTP) → POLL
   │    └─ interpretResponse():
@@ -360,7 +373,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 ## 👤 Account & admin routes
 
 - `user/avatar` (POST/DELETE) — upload/remove via Cloudinary (`utils/cloudinary.ts`, `utils/avatar.ts`).
-- `user/change-password`, `user/delete-account` — Firebase Admin + `profiles` update.
+- `user/change-password`, `user/delete-account` — Firebase Admin + `users` update.
 - `admin/users`, `admin/transactions` — paginated listings (`utils/pagination.ts`);
   guarded by `admin-guard.ts`, no auth code in the handler.
 - `admin/coral-pay/process-payment` — direct CoralPay dispatch for manual
@@ -383,7 +396,12 @@ pnpm dev            # Nuxt dev server
 pnpm lint           # eslint (antfu config, stylistic on)
 pnpm typecheck      # vue-tsc
 pnpm test           # node:test — taxonomy, checkout pricing, CoralPay service (server/tests/); also run in CI
-pnpm db:types       # regenerate types/supabase-schema.ts from the linked project
+pnpm db:types       # regenerate types/supabase-schema.ts from the linked project (formatted)
+pnpm db:generate    # schema.ts change → new SQL migration in server/database/migrations/
+pnpm db:new-sql --name=x  # empty migration for RPCs / functions / backfills
+pnpm db:migrate:local        # apply pending migrations to local Postgres.app (rovellite_dev)
+pnpm db:local:reset          # rebuild rovellite_dev from scratch
+pnpm db:sync        # migrate staging (DATABASE_URL) + db:types
 ```
 
 When adding a server route:
