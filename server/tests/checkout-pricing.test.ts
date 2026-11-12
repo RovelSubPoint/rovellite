@@ -24,7 +24,7 @@ g.setTimeout = (fn: () => void, ms?: number) => realSetTimeout(fn, (ms ?? 0) >= 
 interface Order { id: string, user_id: string, plan_id: string, idempotency_key: string, target_identifier: string, amount: number, status: string, error_message: string | null, created_at: string, vendor_request?: unknown, vendor_response?: any }
 interface Db {
   wallets: Map<string, number>
-  plans: Map<string, { id: string, name: string, price: number, is_active: boolean, metadata: unknown, service_provider: string, billers?: { category: string } }>
+  plans: Map<string, { id: string, name: string, price: number, is_active: boolean, metadata: unknown, service_provider: string, billers?: { category: string, slug: string } }>
   orders: Order[]
   transactions: { user_id: string, type: string, amount: number, reference: string }[]
   rpcCalls: { name: string, args: Record<string, any> }[]
@@ -49,8 +49,8 @@ function freshDb(): Db {
       [FIXED_PLAN, { id: FIXED_PLAN, name: 'MTN 5 GB DATA BUNDLE MONTHLY', price: 3500, is_active: true, metadata: { coralpay: { packageSlug: 'mtn-5gb' } }, service_provider: 'CORALPAY' }],
       [AIRTIME_PLAN, { id: AIRTIME_PLAN, name: 'MTN Airtime', price: 0, is_active: true, metadata: { coralpay: { packageSlug: 'mtn-vtup', isVariableAmount: true } }, service_provider: 'CORALPAY' }],
       [CHEAP_PLAN, { id: CHEAP_PLAN, name: 'MTN 100MB', price: 100, is_active: true, metadata: { coralpay: { packageSlug: 'mtn-100mb' } }, service_provider: 'CORALPAY' }],
-      [TELCO_PLAN, { id: TELCO_PLAN, name: 'MTN VTU', price: 0, is_active: true, metadata: { coralpay: { packageSlug: 'mtn_vtu' } }, service_provider: 'CORALPAY', billers: { category: 'telco' } }],
-      [ISP_PLAN, { id: ISP_PLAN, name: 'Smile Recharge', price: 0, is_active: true, metadata: { coralpay: { packageSlug: 'smile_recharge' } }, service_provider: 'CORALPAY', billers: { category: 'isp' } }],
+      [TELCO_PLAN, { id: TELCO_PLAN, name: 'MTN VTU', price: 0, is_active: true, metadata: { coralpay: { packageSlug: 'mtn_vtu' } }, service_provider: 'CORALPAY', billers: { category: 'telco', slug: 'MTN' } }],
+      [ISP_PLAN, { id: ISP_PLAN, name: 'Smile Recharge', price: 0, is_active: true, metadata: { coralpay: { packageSlug: 'smile_recharge' } }, service_provider: 'CORALPAY', billers: { category: 'isp', slug: 'SMILE' } }],
     ]),
     orders: [],
     transactions: [],
@@ -192,7 +192,7 @@ const { createApp, toWebHandler } = await import('h3')
 const { debitRovelsubUserWallet, mapDebitRpcError } = await import('#server/utils/wallet')
 const { resolveCheckoutAmount } = await import('#server/utils/checkout-pricing')
 const { resolveCheckoutTarget } = await import('#server/utils/checkout-recipient')
-const { normalizeNgMobile } = await import('#shared/validations/phone')
+const { detectNgNetworkByPrefix, networkPrefixMismatch, normalizeNgMobile } = await import('#shared/validations/phone')
 const { signupSchema } = await import('#shared/validations/auth')
 const app = createApp()
 app.use((event: any) => {
@@ -643,6 +643,62 @@ describe('airtime/data recipient (telco plans)', () => {
     const r = await post('/api/checkout', { idempotencyKey: key(), cartItems: [cartItem(TELCO_PLAN, 100, '2348031234567')], totalAmount: 100 })
     assert.equal(r.http, 202)
     assert.equal(db.rpcCalls[0]!.args.p_items[0].target, '08031234567')
+  })
+})
+
+describe('network prefix hint (soft warning, never blocks)', () => {
+  it('detectNgNetworkByPrefix: known prefixes, any input format; unlisted or invalid → null', () => {
+    assert.equal(detectNgNetworkByPrefix('08031234567'), 'MTN')
+    assert.equal(detectNgNetworkByPrefix('+234 802 123 4567'), 'AIRTEL')
+    assert.equal(detectNgNetworkByPrefix('08051234567'), 'GLO')
+    assert.equal(detectNgNetworkByPrefix('2348091234567'), '9MOBILE')
+    assert.equal(detectNgNetworkByPrefix('07021234567'), null) // shared range, unlisted
+    assert.equal(detectNgNetworkByPrefix('abc'), null)
+  })
+
+  it('networkPrefixMismatch: mismatch → warning; match, unknown network or unlisted prefix → null', () => {
+    const w = networkPrefixMismatch('08051234567', 'MTN')!
+    assert.equal(w.code, 'NETWORK_PREFIX_MISMATCH')
+    assert.equal(w.prefixNetwork, 'GLO')
+    assert.equal(w.selectedNetwork, 'MTN')
+    assert.match(w.message, /Glo number, but MTN was selected/)
+    assert.equal(networkPrefixMismatch('08031234567', 'mtn'), null)
+    assert.equal(networkPrefixMismatch('08051234567', 'SMILE'), null)
+    assert.equal(networkPrefixMismatch('08051234567', null), null)
+    assert.equal(networkPrefixMismatch('07021234567', 'MTN'), null)
+  })
+
+  for (const path of ['/api/checkout', '/api/checkout/subscribe']) {
+    it(`${path}: Glo-prefix number on an MTN plan → accepted (202) with networkWarning`, async () => {
+      vendor.pay.push(ok())
+      const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: TELCO_PLAN, targetIdentifier: '08051234567', amount: 100 })
+      assert.equal(r.http, 202)
+      assert.equal(r.json.data.networkWarning.code, 'NETWORK_PREFIX_MISMATCH')
+      assert.equal(r.json.data.networkWarning.prefixNetwork, 'GLO')
+      assert.equal((await settled(r.json.data.orderId)).status, 'COMPLETED')
+    })
+
+    it(`${path}: matching prefix → networkWarning null`, async () => {
+      vendor.pay.push(ok())
+      const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: TELCO_PLAN, targetIdentifier: '08031234567', amount: 100 })
+      assert.equal(r.json.data.networkWarning, null)
+    })
+  }
+
+  it('non-telco plan → never a warning', async () => {
+    vendor.pay.push(ok())
+    const r = await post('/api/checkout', { idempotencyKey: key(), subscriptionPlanId: ISP_PLAN, targetIdentifier: '08051234567', amount: 500 })
+    assert.equal(r.json.data.networkWarning, null)
+  })
+
+  it('cart: networkWarnings lists only the mismatched items', async () => {
+    vendor.pay.push(ok(), ok())
+    const cartItem = (planId: string, amount: number, ref: string) => ({ productId: planId, productName: 'x', amount, billerId: 'b', customerReference: ref })
+    const r = await post('/api/checkout', { idempotencyKey: key(), cartItems: [cartItem(TELCO_PLAN, 100, '08031234567'), cartItem(TELCO_PLAN, 200, '08051234567')], totalAmount: 300 })
+    assert.equal(r.http, 202)
+    assert.equal(r.json.data.networkWarnings.length, 1)
+    assert.equal(r.json.data.networkWarnings[0].target, '08051234567')
+    assert.equal(r.json.data.networkWarnings[0].prefixNetwork, 'GLO')
   })
 })
 

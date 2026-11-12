@@ -1,6 +1,7 @@
+import type { NetworkPrefixMismatch } from '#shared/validations/phone'
 import type { CheckoutPlan } from './checkout-pricing'
 import { createError } from 'h3'
-import { normalizeNgMobile } from '#shared/validations/phone'
+import { networkPrefixMismatch, normalizeNgMobile } from '#shared/validations/phone'
 
 // Checkout Recipient — what a plan is bought for, checked BEFORE the debit RPC
 // so a bad recipient is a 400, not a vendor failure after the wallet was charged.
@@ -25,4 +26,30 @@ export function resolveCheckoutTarget(plan: Pick<CheckoutPlan, 'name' | 'billerC
     })
   }
   return phone
+}
+
+/**
+ * Soft hint for a telco plan whose recipient's prefix belongs to another
+ * network. NEVER blocks: ported numbers keep their prefix. Returned to the
+ * client and logged (prefix only — never the full number) so wrong-network
+ * failures can be traced. Same logic the frontend uses (shared/validations/phone.ts).
+ */
+export function checkoutNetworkWarning(
+  plan: Pick<CheckoutPlan, 'id' | 'billerCategory' | 'billerSlug'>,
+  target: string,
+): NetworkPrefixMismatch | null {
+  if (plan.billerCategory !== 'telco')
+    return null
+
+  const warning = networkPrefixMismatch(target, plan.billerSlug)
+  if (warning) {
+    console.warn(JSON.stringify({
+      event: 'checkout.network_prefix_mismatch',
+      planId: plan.id,
+      prefix: target.slice(0, 4),
+      selectedNetwork: warning.selectedNetwork,
+      prefixNetwork: warning.prefixNetwork,
+    }))
+  }
+  return warning
 }

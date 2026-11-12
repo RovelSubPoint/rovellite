@@ -4,7 +4,7 @@ import type { Database } from '../../types/supabase-schema'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { isTransientDbError, loadCheckoutPlans, resolveCheckoutAmount, toKobo } from './checkout-pricing'
-import { resolveCheckoutTarget } from './checkout-recipient'
+import { checkoutNetworkWarning, resolveCheckoutTarget } from './checkout-recipient'
 import { handleUtilityError } from './error-handler'
 
 const userIdSchema = z.object({
@@ -226,6 +226,7 @@ export async function debitRovelsubUserWallet(
     const plan = plans.get(validatedPlanId)!
     const validatedAmount = resolveCheckoutAmount(plan, clientAmount)
     const validatedTarget = resolveCheckoutTarget(plan, rawTarget)
+    const networkWarning = checkoutNetworkWarning(plan, validatedTarget)
 
     // Block an accidental second purchase while an earlier one is still unresolved
     if (!options.allowDuplicatePending) {
@@ -280,7 +281,7 @@ export async function debitRovelsubUserWallet(
       }
 
       return apiResponse.success(
-        { ...orderResult, amount: Number(existing.amount), validated_amount: validatedAmount, validated_target: validatedTarget },
+        { ...orderResult, amount: Number(existing.amount), validated_amount: validatedAmount, validated_target: validatedTarget, network_warning: networkWarning },
         'Order was already processed (idempotency)',
       )
     }
@@ -293,7 +294,7 @@ export async function debitRovelsubUserWallet(
     }
 
     return apiResponse.success(
-      { ...orderResult, validated_amount: validatedAmount, validated_target: validatedTarget },
+      { ...orderResult, validated_amount: validatedAmount, validated_target: validatedTarget, network_warning: networkWarning },
       'Wallet debited successfully',
     )
   }
@@ -382,6 +383,11 @@ export async function debitRovelsubCartCheckout(
       amount: resolveCheckoutAmount(plans.get(item.plan_id)!, item.amount),
       target: resolveCheckoutTarget(plans.get(item.plan_id)!, item.target),
     }))
+    // Soft hints only — ported numbers keep their prefix, so nothing is blocked
+    const networkWarnings = validatedItems.flatMap((item) => {
+      const warning = checkoutNetworkWarning(plans.get(item.plan_id)!, item.target)
+      return warning ? [{ planId: item.plan_id, target: item.target, ...warning }] : []
+    })
 
     const validatedTotalKobo = validatedItems.reduce((sum, i) => sum + toKobo(i.amount), 0)
     if (validatedTotalKobo !== toKobo(clientTotal)) {
@@ -454,7 +460,7 @@ export async function debitRovelsubCartCheckout(
     const alreadyProcessed = orders.length > 0 && orders.every(o => o.already_processed)
 
     return apiResponse.success(
-      { ...orderResult, validated_total: validatedTotalKobo / 100, already_processed: alreadyProcessed },
+      { ...orderResult, validated_total: validatedTotalKobo / 100, already_processed: alreadyProcessed, network_warnings: networkWarnings },
       alreadyProcessed ? 'Cart was already processed (idempotency)' : 'Wallet debited successfully',
     )
   }

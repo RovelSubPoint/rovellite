@@ -173,6 +173,8 @@ async function handleSubscriptionCheckout(
       planName: orderResult.plan_name,
       serviceProvider: orderResult.service_provider,
       targetIdentifier: finalTarget,
+      // Soft hint (never blocks): the number's prefix belongs to another network
+      networkWarning: orderResult.network_warning ?? null,
     },
     'Checkout order accepted. Fulfillment in progress.',
   )
@@ -237,7 +239,7 @@ async function handleCartCheckout(
     return result
   }
 
-  const checkoutResult = result.data as { orders: any[], validated_total: number, already_processed: boolean }
+  const checkoutResult = result.data as { orders: any[], validated_total: number, already_processed: boolean, network_warnings?: unknown[] }
   const orders = checkoutResult.orders
 
   // Dispatch background fulfillments ONLY now that checkout debit has fully succeeded.
@@ -300,6 +302,8 @@ async function handleCartCheckout(
       totalAmount: checkoutResult.validated_total,
       itemCount: cartItems.length,
       alreadyProcessed: replayed,
+      // Soft hints (never block): items whose number's prefix belongs to another network
+      networkWarnings: checkoutResult.network_warnings ?? [],
     },
     replayed
       ? 'Cart was already processed (idempotency). No new charge was made.'

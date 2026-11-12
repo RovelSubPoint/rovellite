@@ -203,6 +203,15 @@ else is a 400 and nothing is charged. Other plans (ISP account ids, meters,
 smartcards) pass through trimmed. The normalised value is stored on the order,
 returned as `validated_target`, and is what the routes fulfil to.
 
+**Network prefix hint — soft, never blocks.** Numbers are ported between networks
+and keep their prefix, so a prefix that belongs to another telco than the plan's
+biller (`billers.slug` MTN/AIRTEL/GLO/9MOBILE) is only a hint:
+`checkoutNetworkWarning()` returns it as `networkWarning` (single plan) /
+`networkWarnings[]` (cart) in the checkout response and logs
+`checkout.network_prefix_mismatch` (prefix only, no full number). The prefix table
+and `networkPrefixMismatch()` live in `shared/validations/phone.ts` so the
+frontend shows the same warning **before** submit; unlisted prefixes give no hint.
+
 Both paths:
 
 1. Validate with Zod (`.refine()` enforces the either/or and the conditional requirements).

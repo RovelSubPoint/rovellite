@@ -107,6 +107,8 @@ export default defineEventHandler(async (event) => {
         planName: orderResult.plan_name,
         serviceProvider: orderResult.service_provider,
         targetIdentifier: finalTarget,
+        // Soft hint (never blocks): the number's prefix belongs to another network
+        networkWarning: orderResult.network_warning ?? null,
       },
       'Subscription order sent. Fulfillment in progress.',
     )
