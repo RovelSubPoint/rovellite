@@ -211,6 +211,17 @@ describe('vendCoralPay', () => {
     assert.equal(urls.length, 1)
   })
 
+  it('requeryCoralPay: lookup 25 → PENDING with noVendorRecord; 09 → PENDING without it', async () => {
+    const { requeryCoralPay } = await import('#server/utils/coralpay/vend')
+    replies = [{ error: true, status: 'failed', message: 'No transaction found with identity', responseCode: '25' }, vendReply('09', 'PENDING')]
+    const notFound = await requeryCoralPay(REF, hooks)
+    const inProgress = await requeryCoralPay(REF, hooks)
+    assert.equal(notFound.status, 'PENDING')
+    assert.equal(notFound.noVendorRecord, true)
+    assert.equal(inProgress.status, 'PENDING')
+    assert.equal(inProgress.noVendorRecord, undefined)
+  })
+
   it('invalid payload → throws before dispatch', async () => {
     await assert.rejects(vendCoralPay({ ...REQUEST, amount: 0 }, hooks), { name: 'ZodError' })
     assert.equal(urls.length, 0)

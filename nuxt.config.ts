@@ -211,6 +211,7 @@ export default defineNuxtConfig({
       { path: '/api/admin/coral-pay/payment-lookup', max: 20, duration: 60, ban: 300 },
       { path: '/api/admin/virtual-account/query-one', max: 20, duration: 60, ban: 300 },
       { path: '/api/admin/reconcile-orders', max: 5, duration: 60, ban: 300 },
+      { path: '/api/admin/orders/*', pattern: true, max: 10, duration: 60, ban: 300 },
     ],
   },
 })

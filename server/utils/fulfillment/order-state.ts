@@ -44,6 +44,7 @@ export async function flagForReconciliation(supabase: Supabase, orderId: string)
  * Refunds the user atomically via Supabase RPC on fulfillment failure.
  * Marks order FAILED and logs a CREDIT transaction. The RPC refuses an order
  * that is no longer PENDING_FULFILLMENT, so a refund can never happen twice.
+ * Never throws; returns whether the refund was applied.
  */
 export async function rollbackOrder(
   supabase: Supabase,
@@ -51,7 +52,7 @@ export async function rollbackOrder(
   userId: string,
   amount: number,
   errorMessage: string,
-): Promise<void> {
+): Promise<boolean> {
   try {
     const { data, error: rpcError } = await supabase.rpc(
       'reverse_subscription_debit',
@@ -65,19 +66,21 @@ export async function rollbackOrder(
 
     if (rpcError) {
       console.error('[fulfillment/rollback] Rollback RPC failed:', rpcError.message)
-      return
+      return false
     }
 
     const result = data as { error?: string } | null
     if (result?.error) {
       console.error('[fulfillment/rollback] Rollback returned error:', result.error)
-      return
+      return false
     }
 
     console.warn('[fulfillment/rollback] Rollback completed successfully for order:', orderId)
+    return true
   }
   catch (error) {
     console.error('[fulfillment/rollback] Unexpected error during rollback:', error instanceof Error ? error.message : error)
+    return false
   }
 }
 
