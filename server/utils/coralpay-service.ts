@@ -42,12 +42,44 @@ export class CoralPayOutcomeUnknownError extends Error {
 
 // Configuration
 
-/** VAS API sandbox — the doc's base URL, for integration testing only */
-const CORALPAY_SANDBOX_BASE_URL = 'https://sandbox1.coralpay.com/coralpay-vas/api'
 const TRAILING_SLASHES = /\/+$/
 
+/**
+ * Base URL for the CoralPay environment selected by CORALPAY_ENV:
+ * - 'sandbox' (default when unset) → CORALPAY_SANDBOX_BASE_URL
+ * - 'production'                   → CORALPAY_BASE_URL, never the sandbox URL
+ * The selected URL must be configured; an unknown CORALPAY_ENV is rejected.
+ */
+function resolveCoralPayBaseUrl(config: {
+  CORALPAY_ENV?: string
+  CORALPAY_BASE_URL?: string
+  CORALPAY_SANDBOX_BASE_URL?: string
+}): string {
+  const environment = (config.CORALPAY_ENV || 'sandbox').trim().toLowerCase()
+  if (environment !== 'sandbox' && environment !== 'production') {
+    throw createError({
+      statusCode: 500,
+      message: `Invalid CORALPAY_ENV "${config.CORALPAY_ENV}"; expected "sandbox" or "production"`,
+    })
+  }
+
+  const [name, url] = environment === 'production'
+    ? ['CORALPAY_BASE_URL', config.CORALPAY_BASE_URL]
+    : ['CORALPAY_SANDBOX_BASE_URL', config.CORALPAY_SANDBOX_BASE_URL]
+
+  const normalized = url?.trim().replace(TRAILING_SLASHES, '')
+  if (!normalized) {
+    throw createError({
+      statusCode: 500,
+      message: `CoralPay ${environment} base URL not configured (${name})`,
+    })
+  }
+  return normalized
+}
+
 function getCoralPayConfig() {
-  const { CORALPAY_USERNAME, CORALPAY_PASSWORD, CORALPAY_BASE_URL } = useRuntimeConfig()
+  const config = useRuntimeConfig()
+  const { CORALPAY_USERNAME, CORALPAY_PASSWORD } = config
 
   if (!CORALPAY_USERNAME || !CORALPAY_PASSWORD) {
     throw createError({
@@ -57,7 +89,7 @@ function getCoralPayConfig() {
   }
 
   return {
-    baseUrl: (CORALPAY_BASE_URL || CORALPAY_SANDBOX_BASE_URL).replace(TRAILING_SLASHES, ''),
+    baseUrl: resolveCoralPayBaseUrl(config),
     credentials: Buffer.Buffer.from(`${CORALPAY_USERNAME}:${CORALPAY_PASSWORD}`).toString('base64'),
   }
 }
@@ -92,12 +124,23 @@ async function coralPayFetch<T>(
     return response
   }
   catch (error: any) {
-    // If it's already an H3 HTTP error, rethrow directly
-    if (typeof error === 'object' && error !== null && 'statusCode' in error) {
-      throw error
+    const status: number | undefined = error?.statusCode ?? error?.response?.status
+
+    // CoralPay answers some outcomes with an HTTP error status but its normal
+    // envelope (e.g. 404 + responseCode 25 "not found" on payment-lookup).
+    // That is the vendor's answer, not a transport failure: return it so the
+    // caller interprets it like any other response.
+    if (isCoralPayEnvelope(error?.data)) {
+      console.warn(`[CoralPay] ${path} answered HTTP ${status} with responseCode ${error.data.responseCode}`)
+      return error.data as CoralPayBaseResponse<T>
     }
 
-    console.error(`❌ [CoralPay Provider Error] Request to ${path} failed:`, error?.message || error)
+    // Status and path only: the raw message embeds the vendor URL, the body may hold PII
+    console.error(`❌ [CoralPay Provider Error] Request to ${path} failed${status ? ` with HTTP ${status}` : ''}:`, status ? '' : (error?.message || error))
+
+    if (status === 404) {
+      throw createError({ statusCode: 404, message: 'CoralPay has no record for this request.', cause: error })
+    }
 
     throw createError({
       statusCode: 502,
@@ -105,6 +148,13 @@ async function coralPayFetch<T>(
       cause: error,
     })
   }
+}
+
+/** True for a body shaped like CoralPay's response envelope ({ error, responseCode, ... }). */
+function isCoralPayEnvelope(data: unknown): data is CoralPayBaseResponse<unknown> {
+  return typeof data === 'object' && data !== null
+    && typeof (data as { responseCode?: unknown }).responseCode === 'string'
+    && typeof (data as { error?: unknown }).error === 'boolean'
 }
 
 // Biller Group Methods
@@ -250,8 +300,9 @@ export async function paymentLookup(query: {
   if (validated.transactionId)
     params.append('transactionId', validated.transactionId)
 
+  // Path exactly as VAS API v1.9.3 writes it: trailing slash before the query
   return coralPayFetch<CoralPayTransactionData>(
-    `/transactions/payment-lookup?${params.toString()}`,
+    `/transactions/payment-lookup/?${params.toString()}`,
   )
 }
 

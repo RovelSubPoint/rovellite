@@ -8,7 +8,7 @@ import { beforeEach, describe, it } from 'node:test'
 
 // ── Nuxt/Nitro globals and fast polling ────────────────────────────────────
 const g = globalThis as Record<string, any>
-g.useRuntimeConfig = () => ({ CORALPAY_USERNAME: 'u', CORALPAY_PASSWORD: 'p' })
+g.useRuntimeConfig = () => ({ CORALPAY_USERNAME: 'u', CORALPAY_PASSWORD: 'p', CORALPAY_SANDBOX_BASE_URL: 'https://sandbox.coralpay.test/coralpay-vas/api' })
 const realSetTimeout = globalThis.setTimeout
 g.setTimeout = (fn: () => void, ms?: number) => realSetTimeout(fn, (ms ?? 0) >= 10_000 ? 0 : ms)
 

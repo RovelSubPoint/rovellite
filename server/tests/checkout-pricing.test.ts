@@ -7,7 +7,7 @@ import { beforeEach, describe, it } from 'node:test'
 
 // ── Nuxt/Nitro globals the server code expects ─────────────────────────────
 const g = globalThis as Record<string, any>
-g.useRuntimeConfig = () => ({ CORALPAY_USERNAME: 'test', CORALPAY_PASSWORD: 'test' })
+g.useRuntimeConfig = () => ({ CORALPAY_USERNAME: 'test', CORALPAY_PASSWORD: 'test', CORALPAY_SANDBOX_BASE_URL: 'https://sandbox.coralpay.test/coralpay-vas/api' })
 const storage = new Map<string, unknown>()
 g.useStorage = () => ({
   getItem: async (k: string) => storage.get(k) ?? null,

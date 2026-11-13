@@ -322,7 +322,11 @@ Both tasks use `utils/task-lock.ts` `runExclusive()` so runs never overlap.
 
 **CoralPay** (`utils/coralpay-service.ts`) — the only place raw CoralPay HTTP is
 constructed. Basic auth from `CORALPAY_USERNAME`/`CORALPAY_PASSWORD`, base URL is
-`CORALPAY_BASE_URL`, defaulting to the **sandbox** (`sandbox1.coralpay.com`) when unset. Vendor errors surface as 502
+chosen by `CORALPAY_ENV`: unset/`sandbox` → `CORALPAY_SANDBOX_BASE_URL`, `production` →
+`CORALPAY_BASE_URL` (never falls back to sandbox; a missing URL is a 500 before dispatch).
+A CoralPay HTTP error that carries its normal envelope (e.g. 404 + `25` on payment-lookup)
+is returned as the response, not thrown. Lookup path follows the doc: `/transactions/payment-lookup/?…`.
+Other vendor errors surface as 502
 ("temporarily unavailable"). Billers, packages and customer lookups are cached;
 `processPayment` and `paymentLookup` never are — each call is financial.
 
@@ -476,7 +480,8 @@ config load), `CORALPAY_USERNAME`, `CORALPAY_PASSWORD`, `PALMPAY_APP_ID`,
 `PALMPAY_BASE_URL`, `PALMPAY_PRIVATE_KEY`, `PALMPAY_PUBLIC_KEY`, `EASEID_BASE_URL`,
 `PAYSTACK_SECRET_KEY`, `NUXT_SITE_URL` (CSRF), `CLOUDINARY_CLOUD_NAME`,
 `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (avatars), optional `REDIS_URL`,
-optional `CORALPAY_BASE_URL` (unset → CoralPay sandbox; set the prod URL at go-live),
+`CORALPAY_SANDBOX_BASE_URL`, optional `CORALPAY_ENV` (`sandbox` default | `production`) and
+`CORALPAY_BASE_URL` (the prod URL, required when `CORALPAY_ENV=production`),
 `DATABASE_URL` (Drizzle migrations; direct/session connection).
 
 Public: the `FIREBASE_*` web config, `SUPABASE_URL`, `SUPABASE_KEY` (anon).
