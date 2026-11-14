@@ -115,8 +115,8 @@ describe('interpretResponse (VAS API v1.9.3)', () => {
     assert.match(r.message, /mismatch/)
   })
 
-  it('00 without vendStatus (legacy shape) → COMPLETE', () => {
-    assert.equal(interpretResponse(reply('00') as any).action, 'COMPLETE')
+  it('00 without vendStatus → POLL: 00 alone is never proof of delivery (doc: vendStatus mandatory)', () => {
+    assert.equal(interpretResponse(reply('00') as any).action, 'POLL')
   })
 
   it('00 but error=true is not treated as success', () => {
@@ -146,7 +146,7 @@ describe('interpretResponse (VAS API v1.9.3)', () => {
   })
 
   it('falls back to responseData.statusCode when responseCode is empty', () => {
-    const r = interpretResponse({ ...reply(''), error: false, responseData: { statusCode: '00' } } as any)
+    const r = interpretResponse({ ...reply(''), error: false, responseData: { statusCode: '00', vendStatus: 'CONFIRMED' } } as any)
     assert.equal(r.action, 'COMPLETE')
   })
 })

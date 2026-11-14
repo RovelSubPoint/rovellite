@@ -185,7 +185,7 @@ g.$fetch = async (url: string, opts: { body?: Record<string, any> }) => {
     throw new Error('[POST] timeout')
   return reply
 }
-const ok = (data: Record<string, unknown> = {}) => ({ error: false, status: 'ok', message: 'ok', responseCode: '00', responseData: { transactionId: 'tx-1', ...data } })
+const ok = (data: Record<string, unknown> = {}) => ({ error: false, status: 'ok', message: 'ok', responseCode: '00', responseData: { transactionId: 'tx-1', statusCode: '00', vendStatus: 'CONFIRMED', ...data } })
 
 // ── App under test ─────────────────────────────────────────────────────────
 const { createApp, toWebHandler } = await import('h3')

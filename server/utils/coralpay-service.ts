@@ -336,7 +336,8 @@ export function extractVendToken(data: CoralPayTransactionData | null | undefine
  *
  * The vend signals are `responseData.vendStatus` and the vend code
  * (`responseData.statusCode`, else the envelope `responseCode`):
- * - COMPLETE — `error: false` and every signal says success (00 / CONFIRMED)
+ * - COMPLETE — `error: false`, code 00 AND `vendStatus: CONFIRMED` (the doc makes
+ *              vendStatus mandatory; 00 alone is never proof of delivery)
  * - FAIL     — every signal says failure (06 / FAILED): the only refundable outcome
  * - POLL     — anything else: pending, 25, 96, unknown, conflicting signals, or a
  *              `paymentReference` that isn't the one we sent
@@ -364,11 +365,12 @@ export function interpretResponse(
     return { ...result, action: 'POLL', message: `Payment reference mismatch: expected ${expectedPaymentReference}, got ${data.paymentReference}` }
   }
 
+  const hasVendStatus = typeof data?.vendStatus === 'string' && data.vendStatus.length > 0
   const signals = [codeSignal(code)]
-  if (typeof data?.vendStatus === 'string' && data.vendStatus.length > 0)
-    signals.push(vendStatusSignal(data.vendStatus))
+  if (hasVendStatus)
+    signals.push(vendStatusSignal(data!.vendStatus as string))
 
-  if (response.error === false && signals.every(s => s === 'SUCCESS')) {
+  if (response.error === false && hasVendStatus && signals.every(s => s === 'SUCCESS')) {
     return { ...result, action: 'COMPLETE' }
   }
 

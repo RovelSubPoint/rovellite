@@ -1,12 +1,13 @@
 // Admin handling of orders stuck PENDING_FULFILLMENT that reconciliation can't
-// settle — typically CoralPay answering 25 ("no record", e.g. a wrong-network
-// or never-delivered vend). The doc says never auto-reverse on 25, so a refund
-// here is always an explicit admin decision, gated by a final vendor requery.
+// settle — typically CoralPay answering 25 ("Not found"). The doc says never
+// reverse on 25, and the code alone doesn't prove the vend never landed, so a
+// refund on 25 takes two explicit admin steps; every refund is gated by a final
+// vendor requery.
 import type { Json } from '~~/types/supabase-schema'
 import type { Supabase, VendorAdapter } from './types'
 import { createError } from 'h3'
 import { applyVendResult, orderVendHooks, rollbackOrder } from './order-state'
-import { VENDOR_ADAPTERS } from './providers'
+import { coralPayReference, VENDOR_ADAPTERS } from './providers'
 
 /**
  * An order must be pending at least this long before it is listed or can be
@@ -24,6 +25,27 @@ function field(json: Json | null, key: string): string | null {
   return typeof value === 'string' || typeof value === 'number' ? String(value) : null
 }
 
+export interface VendorResponseSummary {
+  stage: string | null
+  responseCode: string | null
+  message: string | null
+  error: string | null
+  recordedAt: string | null
+}
+
+/** What the vendor last said, from orders.vendor_response (no request payload: it holds contact details). */
+function summarizeVendorResponse(json: Json | null): VendorResponseSummary | null {
+  if (!json)
+    return null
+  return {
+    stage: field(json, 'stage'),
+    responseCode: field(json, 'responseCode'),
+    message: field(json, 'message'),
+    error: field(json, 'error'),
+    recordedAt: field(json, 'recordedAt'),
+  }
+}
+
 function cutoffIso(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString()
 }
@@ -35,13 +57,14 @@ export interface StalePendingOrder {
   targetIdentifier: string
   planName: string | null
   serviceProvider: string | null
+  /** The reference the order is vended and looked up under (null for an unknown provider) */
+  paymentReference: string | null
   createdAt: string
   updatedAt: string
   errorMessage: string | null
   /** false → never sent to the vendor (e.g. held for an amount mismatch): refund needs no requery */
   dispatched: boolean
-  /** What the vendor last said (no request payload: it holds customer contact details) */
-  lastVendorResponse: { stage: string | null, responseCode: string | null, message: string | null, error: string | null, recordedAt: string | null } | null
+  lastVendorResponse: VendorResponseSummary | null
 }
 
 /** Orders still PENDING_FULFILLMENT and older than `olderThanMinutes`, oldest first. */
@@ -68,26 +91,27 @@ export async function listStalePendingOrders(
     targetIdentifier: order.target_identifier,
     planName: order.subscription_plans?.name ?? null,
     serviceProvider: order.subscription_plans?.service_provider ?? null,
+    paymentReference: order.subscription_plans?.service_provider === 'CORALPAY' ? coralPayReference(order.id) : null,
     createdAt: order.created_at,
     updatedAt: order.updated_at,
     errorMessage: order.error_message,
     dispatched: order.vendor_request !== null,
-    lastVendorResponse: order.vendor_response
-      ? {
-          stage: field(order.vendor_response, 'stage'),
-          responseCode: field(order.vendor_response, 'responseCode'),
-          message: field(order.vendor_response, 'message'),
-          error: field(order.vendor_response, 'error'),
-          recordedAt: field(order.vendor_response, 'recordedAt'),
-        }
-      : null,
+    lastVendorResponse: summarizeVendorResponse(order.vendor_response),
   }))
 }
 
+export type RefundBasis = 'NOT_DISPATCHED' | 'VENDOR_FAILED' | 'NO_VENDOR_RECORD_CONFIRMED'
+
 export type AdminRefundResult
-  = | { outcome: 'REFUNDED', orderId: string, amount: number, basis: 'NOT_DISPATCHED' | 'NO_VENDOR_RECORD' | 'VENDOR_FAILED' }
+  = | { outcome: 'REFUNDED', orderId: string, amount: number, basis: RefundBasis }
     | { outcome: 'COMPLETED', orderId: string }
     | { outcome: 'NOT_REFUNDED', orderId: string, reason: string }
+    | {
+      outcome: 'NEEDS_CONFIRMATION'
+      orderId: string
+      /** Shown to the admin before they confirm a refund on 25 */
+      evidence: { previousVendorResponse: VendorResponseSummary | null, requery: string }
+    }
 
 /**
  * Refunds a stale pending order on an admin's decision:
@@ -95,14 +119,16 @@ export type AdminRefundResult
  * - dispatched → final requery, then:
  *     SUCCESS                                → order COMPLETED, NOT refunded (value was delivered)
  *     FAILED (06 / FAILED)                   → refund
- *     no vendor record (25)                  → refund
+ *     25 ("Not found")                       → NEEDS_CONFIRMATION with the evidence; refunded only
+ *                                              when the admin repeats with confirmNoVendorRecord
+ *                                              (the requery is redone, and must still say 25)
  *     still pending, or requery failed       → NOT refunded (it may still settle)
  * 404 unknown order; 409 not pending or younger than STALE_PENDING_MIN_AGE_MINUTES.
  */
 export async function adminRefundOrder(
   supabase: Supabase,
   orderId: string,
-  { adminUid, reason }: { adminUid: string, reason: string },
+  { adminUid, reason, confirmNoVendorRecord = false }: { adminUid: string, reason: string, confirmNoVendorRecord?: boolean },
   adapters: Readonly<Record<string, VendorAdapter>> = VENDOR_ADAPTERS,
 ): Promise<AdminRefundResult> {
   const { data: order, error } = await supabase
@@ -125,7 +151,7 @@ export async function adminRefundOrder(
   }
 
   const amount = Number(order.amount)
-  const refund = async (basis: 'NOT_DISPATCHED' | 'NO_VENDOR_RECORD' | 'VENDOR_FAILED'): Promise<AdminRefundResult> => {
+  const refund = async (basis: RefundBasis): Promise<AdminRefundResult> => {
     const refunded = await rollbackOrder(supabase, order.id, order.user_id, amount, `Admin refund by ${adminUid} [${basis}]: ${reason}`)
     if (!refunded) {
       throw createError({ statusCode: 500, message: 'Refund failed; the order was left unchanged. Check the server logs.' })
@@ -159,7 +185,16 @@ export async function adminRefundOrder(
     return refund('VENDOR_FAILED')
   }
   if (result.noVendorRecord) {
-    return refund('NO_VENDOR_RECORD')
+    if (confirmNoVendorRecord)
+      return refund('NO_VENDOR_RECORD_CONFIRMED')
+    return {
+      outcome: 'NEEDS_CONFIRMATION',
+      orderId: order.id,
+      evidence: {
+        previousVendorResponse: summarizeVendorResponse(order.vendor_response),
+        requery: result.reason ?? 'Vendor has no record of this transaction',
+      },
+    }
   }
   return { outcome: 'NOT_REFUNDED', orderId: order.id, reason: `Vendor outcome still pending (${result.reason ?? 'unsettled'}); it may still settle` }
 }

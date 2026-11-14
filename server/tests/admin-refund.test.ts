@@ -161,15 +161,33 @@ describe('adminRefundOrder', () => {
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('dispatched + vendor has no record (25) → refunded once, reason and admin recorded', async () => {
+  it('dispatched + vendor 25: first call → NEEDS_CONFIRMATION with evidence, no refund', async () => {
+    orders = [order('o1')]
+    const adapter = requeryReturning(result('PENDING', { noVendorRecord: true, reason: 'CoralPay has no record of this transaction (25)' }))
+    const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: adapter })
+    assert.equal(r.outcome, 'NEEDS_CONFIRMATION')
+    assert.equal((r as any).evidence.previousVendorResponse.responseCode, '25')
+    assert.match((r as any).evidence.requery, /\(25\)/)
+    assert.equal(rpcCalls.length, 0)
+    assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
+  })
+
+  it('dispatched + vendor 25 + confirmNoVendorRecord → requeried again, refunded once, reason and admin recorded', async () => {
     orders = [order('o1')]
     const adapter = requeryReturning(result('PENDING', { noVendorRecord: true }))
-    const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: adapter })
-    assert.deepEqual(r, { outcome: 'REFUNDED', orderId: 'o1', amount: 100, basis: 'NO_VENDOR_RECORD' })
+    const r = await adminRefundOrder(supabase, 'o1', { ...ADMIN, confirmNoVendorRecord: true }, { CORALPAY: adapter })
+    assert.deepEqual(r, { outcome: 'REFUNDED', orderId: 'o1', amount: 100, basis: 'NO_VENDOR_RECORD_CONFIRMED' })
     assert.equal(adapter.requeried, 1)
     assert.equal(adapter.vendCalls, 0)
     assert.equal(rpcCalls.length, 1)
-    assert.match(rpcCalls[0]!.args.p_error_message, /Admin refund by admin-1 \[NO_VENDOR_RECORD\]: Never reached CoralPay/)
+    assert.match(rpcCalls[0]!.args.p_error_message, /Admin refund by admin-1 \[NO_VENDOR_RECORD_CONFIRMED\]: Never reached CoralPay/)
+  })
+
+  it('confirmNoVendorRecord never overrides a pending (09) requery', async () => {
+    orders = [order('o1')]
+    const r = await adminRefundOrder(supabase, 'o1', { ...ADMIN, confirmNoVendorRecord: true }, { CORALPAY: requeryReturning(result('PENDING')) })
+    assert.equal(r.outcome, 'NOT_REFUNDED')
+    assert.equal(rpcCalls.length, 0)
   })
 
   it('dispatched + vendor confirms delivery → COMPLETED, never refunded', async () => {
@@ -213,7 +231,7 @@ describe('adminRefundOrder', () => {
   it('refund RPC fails → 500, order left pending', async () => {
     orders = [order('o1')]
     rpcFails = true
-    await assert.rejects(adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('PENDING', { noVendorRecord: true })) }), { statusCode: 500 })
+    await assert.rejects(adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('FAILED', { reason: 'Vend failed' })) }), { statusCode: 500 })
     assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
   })
 })

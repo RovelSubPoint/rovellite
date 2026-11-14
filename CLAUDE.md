@@ -81,7 +81,7 @@ ban 300s; tighter per-route caps on login (5), signup (3), forgot-password (3),
 BVN verify (3), checkout (20), virtual-account/* (20), PalmPay webhook (50),
 user/avatar (10), user/change-password (5), user/delete-account (3),
 customer-enquiry (10), admin/coral-pay/process-payment (5), admin/coral-pay/payment-lookup (20),
-admin/virtual-account/query-one (20), admin/reconcile-orders (5), admin/orders/* (10).
+admin/virtual-account/query-one (20), admin/reconcile-orders (5), `admin/orders/*` (10).
 
 Webhook signatures: PalmPay uses RSA-SHA1 over an MD5 digest of sorted params
 (`utils/palmpay/sign.ts`); `utils/crypto.ts` holds an HMAC-SHA256 verifier with
@@ -274,7 +274,7 @@ fulfillOrder(supabase, payload)                       ← tasks/fulfill.ts
   │           ├─ hooks.onRequest → vendor_request; POST /transactions/process-payment
   │           │    └─ CoralPayOutcomeUnknownError (timeout / network / HTTP) → requery
   │           └─ interpretResponse(response, paymentReference) — vendStatus + statusCode:
-  │                00 + CONFIRMED (+ same ref)          → SUCCESS
+  │                00 + CONFIRMED (+ same ref)          → SUCCESS (00 without vendStatus is NOT success)
   │                09/68/25/96, PENDING/AWAITING_…,
   │                unknown, conflicting, ref mismatch   → requery payment-lookup at 10s, 20s, 40s, 80s
   │                06 / FAILED (all signals agree)      → FAILED
@@ -318,14 +318,17 @@ Both tasks use `utils/task-lock.ts` `runExclusive()` so runs never overlap.
 
 **Admin refund of stale orders** — `fulfillment/admin-refund.ts`. Orders still
 pending after 60 min (`STALE_PENDING_MIN_AGE_MINUTES`) that reconciliation can't
-settle, typically CoralPay `25` ("no record"). The doc forbids auto-reversing on
-`25`, so this is always an explicit, per-order admin action:
-`GET /api/admin/orders/stale-pending` lists them (no vendor request payload — it
-holds contact details); `POST /api/admin/orders/:id/refund` `{ reason }` refunds one
-after a final requery: never dispatched → refund; requery `06`/FAILED or `25` → refund;
-CoralPay confirms delivery → COMPLETED instead (409 `VENDOR_CONFIRMED_DELIVERY`);
-still pending or requery failed → not refunded (409 `REFUND_NOT_SAFE`). The refund
-reason and admin uid are written to `error_message` via `reverse_subscription_debit`.
+settle, typically CoralPay `25` ("Not found"). The doc says never reverse on `25`,
+so this is always an explicit, per-order admin action:
+`GET /api/admin/orders/stale-pending` lists them with `paymentReference` (no vendor
+request payload — it holds contact details); `POST /api/admin/orders/:id/refund`
+`{ reason }` refunds one after a final requery: never dispatched → refund; requery
+`06`/FAILED → refund; requery `25` → 409 `NEEDS_CONFIRMATION` with the evidence, and
+only a repeat with `"confirmNoVendorRecord": true` (requery redone, must still be
+`25`) refunds; CoralPay confirms delivery → COMPLETED instead (409
+`VENDOR_CONFIRMED_DELIVERY`); still pending or requery failed → not refunded (409
+`REFUND_NOT_SAFE`). Admin uid, basis and reason go to `error_message` and the refund
+transaction (`refund_<orderId>`, UNIQUE) via `reverse_subscription_debit`.
 
 ---
 
@@ -444,7 +447,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
   or `transactionId`, for reconciling PENDING_FULFILLMENT orders. 20/min, audit-logged.
 - `admin/virtual-account/query-one` — raw PalmPay lookup of any account number. 20/min, audit-logged.
 - `admin/orders/stale-pending` (GET, `?olderThanMinutes=&limit=`) and
-  `admin/orders/:id/refund` (POST `{ reason }`) — see "Admin refund of stale orders". 10/min, audit-logged.
+  `admin/orders/:id/refund` (POST `{ reason, confirmNoVendorRecord? }`) — see "Admin refund of stale orders". 10/min, audit-logged.
 - `admin/reconcile-orders` — runs the reconcile task now; returns the summary
   (checked / completed / refunded / stillPending / errors). 5/min, audit-logged.
 - `utils/invite-code.ts` — `generateInviteCode(fullName)`, called by `auth/signup`.
