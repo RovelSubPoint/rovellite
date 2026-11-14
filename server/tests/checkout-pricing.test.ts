@@ -7,7 +7,7 @@ import { beforeEach, describe, it } from 'node:test'
 
 // ── Nuxt/Nitro globals the server code expects ─────────────────────────────
 const g = globalThis as Record<string, any>
-g.useRuntimeConfig = () => ({ CORALPAY_USERNAME: 'test', CORALPAY_PASSWORD: 'test' })
+g.useRuntimeConfig = () => ({ CORALPAY_USERNAME: 'test', CORALPAY_PASSWORD: 'test', CORALPAY_SANDBOX_BASE_URL: 'https://sandbox.coralpay.test/coralpay-vas/api' })
 const storage = new Map<string, unknown>()
 g.useStorage = () => ({
   getItem: async (k: string) => storage.get(k) ?? null,
@@ -185,7 +185,7 @@ g.$fetch = async (url: string, opts: { body?: Record<string, any> }) => {
     throw new Error('[POST] timeout')
   return reply
 }
-const ok = (data: Record<string, unknown> = {}) => ({ error: false, status: 'ok', message: 'ok', responseCode: '00', responseData: { transactionId: 'tx-1', ...data } })
+const ok = (data: Record<string, unknown> = {}) => ({ error: false, status: 'ok', message: 'ok', responseCode: '00', responseData: { transactionId: 'tx-1', statusCode: '00', vendStatus: 'CONFIRMED', ...data } })
 
 // ── App under test ─────────────────────────────────────────────────────────
 const { createApp, toWebHandler } = await import('h3')

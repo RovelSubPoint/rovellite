@@ -30,6 +30,11 @@ g.$fetch = async (url: string, opts: Record<string, any>) => {
   return reply
 }
 
+/** What ofetch throws on a non-2xx reply: the message embeds the URL, the parsed body is `data`. */
+function httpError(statusCode: number, data: unknown) {
+  return Object.assign(new Error(`[GET] "https://sandbox.coralpay.test/coralpay-vas/api/x": ${statusCode}`), { name: 'FetchError', statusCode, data })
+}
+
 function reply(responseCode: string, extra: Record<string, unknown> = {}) {
   return {
     error: responseCode !== '00' && responseCode !== '09' && responseCode !== '68',
@@ -50,6 +55,9 @@ const {
   processPayment,
 } = await import('#server/utils/coralpay-service')
 
+const SANDBOX_URL = 'https://sandbox.coralpay.test/coralpay-vas/api'
+const PRODUCTION_URL = 'https://vas.coralpay.test/coralpay-vas/api'
+
 const PAYMENT = {
   paymentReference: 'ref_order-1',
   customerId: '08030000000',
@@ -62,7 +70,7 @@ const PAYMENT = {
 }
 
 beforeEach(() => {
-  config = { CORALPAY_USERNAME: 'u', CORALPAY_PASSWORD: 'p' }
+  config = { CORALPAY_USERNAME: 'u', CORALPAY_PASSWORD: 'p', CORALPAY_SANDBOX_BASE_URL: SANDBOX_URL, CORALPAY_BASE_URL: PRODUCTION_URL }
   storage.clear()
   replies = []
   calls = []
@@ -107,8 +115,8 @@ describe('interpretResponse (VAS API v1.9.3)', () => {
     assert.match(r.message, /mismatch/)
   })
 
-  it('00 without vendStatus (legacy shape) → COMPLETE', () => {
-    assert.equal(interpretResponse(reply('00') as any).action, 'COMPLETE')
+  it('00 without vendStatus → POLL: 00 alone is never proof of delivery (doc: vendStatus mandatory)', () => {
+    assert.equal(interpretResponse(reply('00') as any).action, 'POLL')
   })
 
   it('00 but error=true is not treated as success', () => {
@@ -138,7 +146,7 @@ describe('interpretResponse (VAS API v1.9.3)', () => {
   })
 
   it('falls back to responseData.statusCode when responseCode is empty', () => {
-    const r = interpretResponse({ ...reply(''), error: false, responseData: { statusCode: '00' } } as any)
+    const r = interpretResponse({ ...reply(''), error: false, responseData: { statusCode: '00', vendStatus: 'CONFIRMED' } } as any)
     assert.equal(r.action, 'COMPLETE')
   })
 })
@@ -164,6 +172,12 @@ describe('processPayment', () => {
   it('vendor HTTP error (statusCode) → also outcome unknown', async () => {
     replies = [Object.assign(new Error('Bad Gateway'), { statusCode: 502 })]
     await assert.rejects(processPayment(PAYMENT), CoralPayOutcomeUnknownError)
+  })
+
+  it('vendor HTTP error carrying an envelope → returned for interpretation (06 → FAIL)', async () => {
+    replies = [httpError(400, { error: true, status: 'failed', message: 'Vend failed', responseCode: '06', responseData: { statusCode: '06', vendStatus: 'FAILED', paymentReference: 'ref_order-1' } })]
+    const res = await processPayment(PAYMENT)
+    assert.equal(interpretResponse(res, 'ref_order-1').action, 'FAIL')
   })
 
   it('invalid payload → validation error, nothing sent', async () => {
@@ -212,15 +226,6 @@ describe('processPayment', () => {
     await assert.rejects(processPayment({ ...PAYMENT, channel: 'FAX' as any }), { name: 'ZodError' })
   })
 
-  it('cORALPAY_BASE_URL unset → sandbox; set → override (trailing slash trimmed)', async () => {
-    replies = [reply('00'), reply('00')]
-    await processPayment(PAYMENT)
-    config = { ...config, CORALPAY_BASE_URL: 'https://vas.example.com/coralpay-vas/api/' }
-    await processPayment(PAYMENT)
-    assert.equal(calls[0]!.url, 'https://sandbox1.coralpay.com/coralpay-vas/api/transactions/process-payment')
-    assert.equal(calls[1]!.url, 'https://vas.example.com/coralpay-vas/api/transactions/process-payment')
-  })
-
   it('is never cached: two calls → two vendor requests', async () => {
     replies = [reply('00'), reply('00')]
     await processPayment(PAYMENT)
@@ -229,12 +234,60 @@ describe('processPayment', () => {
   })
 })
 
+describe('base URL selection (CORALPAY_ENV)', () => {
+  it('cORALPAY_ENV unset → sandbox URL, even when CORALPAY_BASE_URL is set', async () => {
+    replies = [reply('00')]
+    await processPayment(PAYMENT)
+    assert.equal(calls[0]!.url, `${SANDBOX_URL}/transactions/process-payment`)
+  })
+
+  it('cORALPAY_ENV=sandbox → sandbox URL; production → production URL (case-insensitive)', async () => {
+    replies = [reply('00'), reply('00')]
+    config = { ...config, CORALPAY_ENV: 'sandbox' }
+    await processPayment(PAYMENT)
+    config = { ...config, CORALPAY_ENV: 'Production' }
+    await processPayment(PAYMENT)
+    assert.equal(calls[0]!.url, `${SANDBOX_URL}/transactions/process-payment`)
+    assert.equal(calls[1]!.url, `${PRODUCTION_URL}/transactions/process-payment`)
+  })
+
+  it('trailing slashes are trimmed for both URLs', async () => {
+    replies = [reply('00'), reply('00')]
+    config = { ...config, CORALPAY_SANDBOX_BASE_URL: `${SANDBOX_URL}//`, CORALPAY_BASE_URL: `${PRODUCTION_URL}/` }
+    await paymentLookup({ paymentReference: 'ref_order-1' })
+    config = { ...config, CORALPAY_ENV: 'production' }
+    await paymentLookup({ paymentReference: 'ref_order-1' })
+    assert.equal(calls[0]!.url, `${SANDBOX_URL}/transactions/payment-lookup/?paymentReference=ref_order-1`)
+    assert.equal(calls[1]!.url, `${PRODUCTION_URL}/transactions/payment-lookup/?paymentReference=ref_order-1`)
+  })
+
+  it('production with CORALPAY_BASE_URL missing → 500, never falls back to sandbox, nothing sent', async () => {
+    config = { ...config, CORALPAY_ENV: 'production', CORALPAY_BASE_URL: '' }
+    await assert.rejects(processPayment(PAYMENT), (e: any) =>
+      !(e instanceof CoralPayOutcomeUnknownError) && e.statusCode === 500 && /CORALPAY_BASE_URL/.test(e.message))
+    assert.equal(calls.length, 0)
+  })
+
+  it('sandbox with CORALPAY_SANDBOX_BASE_URL missing → 500, nothing sent', async () => {
+    const { CORALPAY_SANDBOX_BASE_URL: _sandbox, ...withoutSandbox } = config
+    config = withoutSandbox
+    await assert.rejects(processPayment(PAYMENT), (e: any) => e.statusCode === 500 && /CORALPAY_SANDBOX_BASE_URL/.test(e.message))
+    assert.equal(calls.length, 0)
+  })
+
+  it('unknown CORALPAY_ENV → 500, nothing sent', async () => {
+    config = { ...config, CORALPAY_ENV: 'staging' }
+    await assert.rejects(processPayment(PAYMENT), (e: any) => e.statusCode === 500 && /Invalid CORALPAY_ENV/.test(e.message))
+    assert.equal(calls.length, 0)
+  })
+})
+
 describe('paymentLookup', () => {
   it('queries by paymentReference, uncached', async () => {
     replies = [reply('09'), reply('00')]
     assert.equal((await paymentLookup({ paymentReference: 'ref_order-1' })).responseCode, '09')
     assert.equal((await paymentLookup({ paymentReference: 'ref_order-1' })).responseCode, '00')
-    assert.match(calls[0]!.url, /\/transactions\/payment-lookup\?paymentReference=ref_order-1$/)
+    assert.match(calls[0]!.url, /\/transactions\/payment-lookup\/\?paymentReference=ref_order-1$/)
     assert.equal(calls.length, 2)
   })
 
@@ -246,6 +299,25 @@ describe('paymentLookup', () => {
   it('network failure → 502 "temporarily unavailable"', async () => {
     replies = [new Error('fetch failed')]
     await assert.rejects(paymentLookup({ transactionId: 'tx-1' }), { statusCode: 502 })
+  })
+
+  it('hTTP 404 carrying a CoralPay envelope (25 not found) → returned as the response, interpreted as POLL', async () => {
+    replies = [httpError(404, { error: true, status: 'failed', message: 'Transaction not found', responseCode: '25', responseData: null })]
+    const res = await paymentLookup({ paymentReference: 'ref_order-1' })
+    assert.equal(res.responseCode, '25')
+    assert.equal(interpretResponse(res, 'ref_order-1').action, 'POLL')
+  })
+
+  it('hTTP 404 without an envelope → 404 "no record", vendor URL not leaked', async () => {
+    replies = [httpError(404, '')]
+    await assert.rejects(paymentLookup({ paymentReference: 'ref_order-1' }), (e: any) =>
+      e.statusCode === 404 && /no record/.test(e.message) && !e.message.includes('coralpay.test'))
+  })
+
+  it('hTTP 500 without an envelope → 502, vendor URL not leaked', async () => {
+    replies = [httpError(500, '<html>oops</html>')]
+    await assert.rejects(paymentLookup({ paymentReference: 'ref_order-1' }), (e: any) =>
+      e.statusCode === 502 && !e.message.includes('coralpay.test'))
   })
 })
 

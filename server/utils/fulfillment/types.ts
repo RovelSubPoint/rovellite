@@ -17,6 +17,11 @@ export interface VendResult {
   raw: Record<string, Json> | null
   /** Why the vend failed or is still pending */
   reason?: string
+  /**
+   * PENDING only: the vendor reported it has no record of the transaction
+   * (CoralPay 25). Never refunded automatically — only an admin refund acts on it.
+   */
+  noVendorRecord?: boolean
 }
 
 /** One vendor exchange (reply or transport error), stored as orders.vendor_response */

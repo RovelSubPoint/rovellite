@@ -8,7 +8,7 @@ import { beforeEach, describe, it } from 'node:test'
 
 // ── Nuxt/Nitro globals and fast polling ────────────────────────────────────
 const g = globalThis as Record<string, any>
-g.useRuntimeConfig = () => ({ CORALPAY_USERNAME: 'u', CORALPAY_PASSWORD: 'p' })
+g.useRuntimeConfig = () => ({ CORALPAY_USERNAME: 'u', CORALPAY_PASSWORD: 'p', CORALPAY_SANDBOX_BASE_URL: 'https://sandbox.coralpay.test/coralpay-vas/api' })
 const realSetTimeout = globalThis.setTimeout
 g.setTimeout = (fn: () => void, ms?: number) => realSetTimeout(fn, (ms ?? 0) >= 10_000 ? 0 : ms)
 
@@ -209,6 +209,17 @@ describe('vendCoralPay', () => {
     replies = [vendReply('06', 'FAILED')]
     assert.equal((await vendCoralPay(REQUEST, hooks)).status, 'FAILED')
     assert.equal(urls.length, 1)
+  })
+
+  it('requeryCoralPay: lookup 25 → PENDING with noVendorRecord; 09 → PENDING without it', async () => {
+    const { requeryCoralPay } = await import('#server/utils/coralpay/vend')
+    replies = [{ error: true, status: 'failed', message: 'No transaction found with identity', responseCode: '25' }, vendReply('09', 'PENDING')]
+    const notFound = await requeryCoralPay(REF, hooks)
+    const inProgress = await requeryCoralPay(REF, hooks)
+    assert.equal(notFound.status, 'PENDING')
+    assert.equal(notFound.noVendorRecord, true)
+    assert.equal(inProgress.status, 'PENDING')
+    assert.equal(inProgress.noVendorRecord, undefined)
   })
 
   it('invalid payload → throws before dispatch', async () => {

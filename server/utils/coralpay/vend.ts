@@ -14,6 +14,9 @@ import {
 /** Delays in milliseconds between payment-lookup requeries (doc: requery 09/68 at intervals) */
 const POLL_DELAYS_MS = [10_000, 20_000, 40_000, 80_000] as const
 
+/** Lookup response code: "Not found" (doc appendix) */
+const NOT_FOUND_CODE = '25'
+
 export type CoralPayVendRequest = Omit<CoralPayProcessPaymentPayload, 'channel'>
 
 /** The parts of a CoralPay envelope worth keeping on the order. */
@@ -65,7 +68,14 @@ export async function requeryCoralPay(paymentReference: string, hooks: VendHooks
   try {
     const response = await paymentLookup({ paymentReference })
     await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, ...pickVendorFields(response) })
-    return settle(response, paymentReference) ?? pending('Vend not settled yet')
+    const settled = settle(response, paymentReference)
+    if (settled)
+      return settled
+    // 25 on a lookup: CoralPay has no record of this reference (doc: still never auto-reversed)
+    const code = response.responseData?.statusCode || response.responseCode
+    return code === NOT_FOUND_CODE
+      ? { ...pending('CoralPay has no record of this transaction (25)'), noVendorRecord: true }
+      : pending('Vend not settled yet')
   }
   catch (error) {
     await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, error: describeError(error) })
