@@ -102,18 +102,29 @@ describe('fulfillOrder (orchestrator)', () => {
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('failed → reverse_subscription_debit once, with the vendor reason', async () => {
+  it('failed (06) → FAILED + REVIEW_REQUIRED with the vendor reason, never refunded (reversal policy)', async () => {
     await fulfillOrder(supabase, PAYLOAD, { FAKE: adapterReturning({ status: 'FAILED', vendorTxId: null, token: null, raw: null, reason: 'Invalid number' }) })
+    assert.equal(rpcCalls.length, 0)
+    const held = updates.at(-1)!
+    assert.equal(held.status, 'FAILED')
+    assert.equal(held.financial_status, 'REVIEW_REQUIRED')
+    assert.match(held.error_message, /REVERSAL_POLICY_UNCONFIRMED.*Invalid number/)
+  })
+
+  it('review required (25 / 96 / unknown) → stays pending, REVIEW_REQUIRED, never refunded', async () => {
+    await fulfillOrder(supabase, PAYLOAD, { FAKE: adapterReturning({ status: 'REVIEW_REQUIRED', vendorTxId: null, token: null, raw: null, reason: 'code 96' }) })
+    assert.equal(rpcCalls.length, 0)
+    const held = updates.at(-1)!
+    assert.equal(held.status, undefined)
+    assert.equal(held.financial_status, 'REVIEW_REQUIRED')
+  })
+
+  it('adapter throws before dispatch → refunded (NOT_DISPATCHED)', async () => {
+    await fulfillOrder(supabase, PAYLOAD, { FAKE: adapterReturning(new Error('missing packageSlug')) })
     assert.equal(rpcCalls.length, 1)
     assert.equal(rpcCalls[0]!.name, 'reverse_subscription_debit')
     assert.equal(rpcCalls[0]!.args.p_amount, 100)
-    assert.equal(rpcCalls[0]!.args.p_error_message, 'Invalid number')
-  })
-
-  it('adapter throws before dispatch → refunded', async () => {
-    await fulfillOrder(supabase, PAYLOAD, { FAKE: adapterReturning(new Error('missing packageSlug')) })
-    assert.equal(rpcCalls.length, 1)
-    assert.equal(rpcCalls[0]!.args.p_error_message, 'missing packageSlug')
+    assert.equal(rpcCalls[0]!.args.p_error_message, '[NOT_DISPATCHED] missing packageSlug')
   })
 
   it('unknown provider → refunded', async () => {
@@ -198,8 +209,23 @@ describe('vendCoralPay', () => {
     assert.match(interactions[0]!.error!, /Outcome unknown/)
   })
 
-  it('96 on the vend, lookups never settle → PENDING after 4 lookups (no refund)', async () => {
+  it('96 on the vend, lookups time out → keeps polling 4 times, then REVIEW_REQUIRED (last CoralPay reply)', async () => {
     replies = [vendReply('96', 'PENDING')]
+    const r = await vendCoralPay(REQUEST, hooks)
+    assert.equal(r.status, 'REVIEW_REQUIRED')
+    assert.match(r.reason!, /Polling exhausted/)
+    assert.equal(interactions.at(-1)!.attempt, 4)
+  })
+
+  it('25 on the vend, then a lookup 00 + CONFIRMED → SUCCESS (polling continues through review codes)', async () => {
+    replies = [vendReply('25', ''), vendReply('25', ''), vendReply('00', 'CONFIRMED')]
+    const r = await vendCoralPay(REQUEST, hooks)
+    assert.equal(r.status, 'SUCCESS')
+    assert.equal(urls.filter(u => u.includes('payment-lookup')).length, 2)
+  })
+
+  it('09 on the vend, lookups time out → PENDING (no reply is never review or failure)', async () => {
+    replies = [vendReply('09', 'PENDING')]
     const r = await vendCoralPay(REQUEST, hooks)
     assert.equal(r.status, 'PENDING')
     assert.equal(interactions.at(-1)!.attempt, 4)
@@ -211,15 +237,15 @@ describe('vendCoralPay', () => {
     assert.equal(urls.length, 1)
   })
 
-  it('requeryCoralPay: lookup 25 → PENDING with noVendorRecord; 09 → PENDING without it', async () => {
+  it('requeryCoralPay: lookup 25 → REVIEW_REQUIRED; 09 → PENDING; timeout → PENDING', async () => {
     const { requeryCoralPay } = await import('#server/utils/coralpay/vend')
-    replies = [{ error: true, status: 'failed', message: 'No transaction found with identity', responseCode: '25' }, vendReply('09', 'PENDING')]
+    replies = [{ error: true, status: 'failed', message: 'No transaction found with identity', responseCode: '25' }, vendReply('09', 'PENDING'), new Error('[GET] timeout')]
     const notFound = await requeryCoralPay(REF, hooks)
-    const inProgress = await requeryCoralPay(REF, hooks)
-    assert.equal(notFound.status, 'PENDING')
-    assert.equal(notFound.noVendorRecord, true)
-    assert.equal(inProgress.status, 'PENDING')
-    assert.equal(inProgress.noVendorRecord, undefined)
+    assert.equal(notFound.status, 'REVIEW_REQUIRED')
+    assert.match(notFound.reason!, /no record.*25/)
+    assert.equal((await requeryCoralPay(REF, hooks)).status, 'PENDING')
+    assert.equal((await requeryCoralPay(REF, hooks)).status, 'PENDING')
+    assert.equal(urls.filter(u => u.includes('process-payment')).length, 0)
   })
 
   it('invalid payload → throws before dispatch', async () => {

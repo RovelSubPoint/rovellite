@@ -1,8 +1,10 @@
-// M8 audit (docs/audit.txt): CoralPay lookup interpretation, stale-pending
-// preview, reconciliation decisions, admin refund route and wallet ledger —
-// end to end through the real route, admin guard, services, CoralPay adapter
-// and transport, against a fake DB whose refund RPC mirrors
-// reverse_subscription_debit (status guard, wallet credit, unique reference).
+// Reversal policy, end to end (see CLAUDE.md "Reversal policy"): CoralPay reply
+// classification, admin review list, reconciliation, admin refund route and
+// wallet ledger — end to end through the real routes, admin guard, services,
+// CoralPay adapter and transport, against a fake DB whose refund RPC mirrors
+// reverse_subscription_debit (refunded / status / amount guards, wallet credit,
+// unique reference). Under the current policy no CoralPay reply authorizes a
+// refund; only an order never sent to the vendor is refunded.
 // Vendor fixtures come from the VAS API v1.9.3 doc or real sandbox replies.
 // Run: pnpm test
 import assert from 'node:assert/strict'
@@ -88,6 +90,7 @@ interface Order {
   target_identifier: string
   idempotency_key: string
   status: string
+  financial_status: string
   created_at: string
   updated_at: string
   error_message: string | null
@@ -116,6 +119,7 @@ function debitOrder(id: string, extra: Partial<Order> = {}): Order {
     target_identifier: '08031234567',
     idempotency_key: `key-${id}`,
     status: 'PENDING_FULFILLMENT',
+    financial_status: 'DEBITED',
     created_at: ago(180),
     updated_at: ago(120),
     error_message: 'Vendor outcome unknown; awaiting reconciliation',
@@ -181,7 +185,7 @@ const supabase = {
     }
     return query
   },
-  /** Mirrors reverse_subscription_debit (0000_baseline.sql) */
+  /** Mirrors reverse_subscription_debit (0005_order_financial_status.sql) */
   rpc: async (name: string, args: Record<string, any>) => {
     rpcCalls++
     if (name !== 'reverse_subscription_debit')
@@ -189,25 +193,31 @@ const supabase = {
     const order = orders.find(o => o.id === args.p_order_id && o.user_id === args.p_user_id)
     if (!order)
       return { data: null, error: { message: `Order not found for order_id: ${args.p_order_id}` } }
-    if (order.status !== 'PENDING_FULFILLMENT')
+    if (order.financial_status === 'REFUNDED')
+      return { data: null, error: { message: 'Order has already been refunded' } }
+    if (!(order.status === 'PENDING_FULFILLMENT' || (order.status === 'FAILED' && order.financial_status === 'REVIEW_REQUIRED')))
       return { data: null, error: { message: `Order has already been processed (status: ${order.status})` } }
+    if (args.p_amount !== order.amount)
+      return { data: null, error: { message: `Refund amount ${args.p_amount} does not match order amount ${order.amount}` } }
     const reference = `refund_${order.id}`
     if (transactions.some(t => t.reference === reference))
       return { data: null, error: { message: 'duplicate key value violates unique constraint "transactions_reference_key"' } }
-    wallets.set(order.user_id, wallets.get(order.user_id)! + args.p_amount)
-    transactions.push({ user_id: order.user_id, type: 'credit', amount: args.p_amount, reference, metadata: { order_id: order.id, original_amount: order.amount, error_message: args.p_error_message } })
+    wallets.set(order.user_id, wallets.get(order.user_id)! + order.amount)
+    transactions.push({ user_id: order.user_id, type: 'credit', amount: order.amount, reference, metadata: { order_id: order.id, original_amount: order.amount, error_message: args.p_error_message } })
     order.status = 'FAILED'
+    order.financial_status = 'REFUNDED'
     order.error_message = args.p_error_message
     return { data: { success: true }, error: null }
   },
 }
 g.__testSupabase = supabase
 
-// ── App under test: admin guard + M8 routes ────────────────────────────────
+// ── App under test: admin guard + admin order routes ───────────────────────
 const { createApp, createRouter, toWebHandler } = await import('h3')
-const { interpretResponse } = await import('#server/utils/coralpay-service')
+const { classifyCoralPayResponse } = await import('#server/utils/coralpay/response-classifier')
 const { requeryCoralPay } = await import('#server/utils/coralpay/vend')
 const { reconcilePendingOrders } = await import('#server/utils/fulfillment/reconcile')
+const { rollbackOrder } = await import('#server/utils/fulfillment/order-state')
 
 let currentUser: { uid: string, role: string } | null
 let logs: string[]
@@ -217,7 +227,7 @@ app.use((event: any) => {
 })
 app.use((await import('#server/middleware/admin-guard')).default)
 const router = createRouter()
-router.get('/api/admin/orders/stale-pending', (await import('#server/api/admin/orders/stale-pending.get')).default)
+router.get('/api/admin/orders/review', (await import('#server/api/admin/orders/review.get')).default)
 router.post('/api/admin/orders/:id/refund', (await import('#server/api/admin/orders/[id]/refund.post')).default)
 app.use(router.handler)
 const handler = toWebHandler(app)
@@ -259,85 +269,81 @@ beforeEach(() => {
   console.error = () => {}
 })
 
-// ── PHASE 2 — lookup interpretation ────────────────────────────────────────
-describe('phase 2 — CoralPay lookup interpretation', () => {
+// ── Reply classification (doc fixtures + real sandbox replies) ────────────
+describe('CoralPay reply classification', () => {
   const REF = `ref_${O1}`
+  const classify = (reply: unknown, ref = REF) => classifyCoralPayResponse(reply as any, ref).classification
+  const hooks = { onRequest: async () => {}, onVendorResponse: async () => {} }
 
-  it('2.1 sandbox 00 + CONFIRMED + "currently being processed" → COMPLETE (doc: CONFIRMED = successful; narration ignored) [finding F1]', () => {
-    assert.equal(interpretResponse(sandboxConfirmedProcessing(REF) as any, REF).action, 'COMPLETE')
+  it('sandbox 00 + CONFIRMED + "currently being processed" → SUCCESS (doc: CONFIRMED = successful; narration ignored)', () => {
+    assert.equal(classify(sandboxConfirmedProcessing(REF)), 'SUCCESS')
   })
 
-  it('2.2 06 + FAILED (Invalid productType) → FAIL, never COMPLETE', () => {
-    assert.equal(interpretResponse(failedVend(REF) as any, REF).action, 'FAIL')
+  it('doc success sample (same reference) → SUCCESS; echoing another reference → REVIEW_REQUIRED', () => {
+    assert.equal(classify(docSuccess(REF)), 'SUCCESS')
+    assert.equal(classify(docSuccess('ref_other')), 'REVIEW_REQUIRED')
   })
 
-  it('2.3 doc success sample (00 + CONFIRMED + "Vending Successful", same reference) → COMPLETE', () => {
-    assert.equal(interpretResponse(docSuccess(REF) as any, REF).action, 'COMPLETE')
+  it('06 + FAILED (Invalid productType) → FAILURE_REVIEW_REQUIRED; requery → FAILED', async () => {
+    assert.equal(classify(failedVend(REF)), 'FAILURE_REVIEW_REQUIRED')
+    vendorReplies = [failedVend(REF)]
+    assert.equal((await requeryCoralPay(REF, hooks)).status, 'FAILED')
   })
 
-  it('2.3b doc success sample echoing another reference → not COMPLETE', () => {
-    assert.equal(interpretResponse(docSuccess('ref_other') as any, REF).action, 'POLL')
-  })
-
-  it('2.4 68 (AWAITING_SERVICE_PROVIDER) and 09 → POLL; requery leaves them unresolved, no record flag', async () => {
-    assert.equal(interpretResponse(pendingVend(REF, '68') as any, REF).action, 'POLL')
+  it('68 (AWAITING_SERVICE_PROVIDER) and 09 → PENDING', async () => {
     vendorReplies = [pendingVend(REF, '68'), pendingVend(REF, '09')]
-    const hooks = { onRequest: async () => {}, onVendorResponse: async () => {} }
-    for (const result of [await requeryCoralPay(REF, hooks), await requeryCoralPay(REF, hooks)]) {
-      assert.equal(result.status, 'PENDING')
-      assert.equal(result.noVendorRecord, undefined)
-    }
+    assert.equal((await requeryCoralPay(REF, hooks)).status, 'PENDING')
+    assert.equal((await requeryCoralPay(REF, hooks)).status, 'PENDING')
   })
 
-  it('2.5 HTTP 404 without a CoralPay envelope → transport error: PENDING, NOT a no-record result', async () => {
-    vendorReplies = [httpError(404, '')]
-    const r = await requeryCoralPay(REF, { onRequest: async () => {}, onVendorResponse: async () => {} })
-    assert.equal(r.status, 'PENDING')
-    assert.equal(r.noVendorRecord, undefined)
-  })
-
-  it('2.6 code 25 envelope (sandbox "No transaction found with identity") → POLL in fulfillment; requery flags noVendorRecord (refund needs admin confirmation)', async () => {
-    assert.equal(interpretResponse(SANDBOX_25 as any, REF).action, 'POLL')
+  it('code 25 envelope (sandbox "No transaction found with identity", HTTP 404) → REVIEW_REQUIRED', async () => {
+    assert.equal(classify(SANDBOX_25), 'REVIEW_REQUIRED')
     vendorReplies = [httpError(404, SANDBOX_25)]
-    const r = await requeryCoralPay(REF, { onRequest: async () => {}, onVendorResponse: async () => {} })
-    assert.equal(r.status, 'PENDING')
-    assert.equal(r.noVendorRecord, true)
+    assert.equal((await requeryCoralPay(REF, hooks)).status, 'REVIEW_REQUIRED')
   })
 
-  it('00 without vendStatus → POLL, never COMPLETE [F2 fixed: 00 alone is not proof]', () => {
-    assert.equal(interpretResponse({ error: false, status: 'success', message: 'ok', responseCode: '00', responseData: { paymentReference: REF } } as any, REF).action, 'POLL')
+  it('timeout, HTTP 404 without an envelope, HTTP 500 → PENDING: no reply is never review or "no record"', async () => {
+    vendorReplies = [new Error('[GET] timeout'), httpError(404, ''), httpError(500, '<html>')]
+    for (let i = 0; i < 3; i++)
+      assert.equal((await requeryCoralPay(REF, hooks)).status, 'PENDING')
+  })
+
+  it('00 without vendStatus → REVIEW_REQUIRED, never SUCCESS (00 alone is not proof)', () => {
+    assert.equal(classify({ error: false, status: 'success', message: 'ok', responseCode: '00', responseData: { paymentReference: REF } }), 'REVIEW_REQUIRED')
   })
 })
 
-// ── PHASE 3 — stale-pending preview ────────────────────────────────────────
-describe('phase 3 — GET /api/admin/orders/stale-pending', () => {
-  it('1. non-admin and anonymous callers are rejected (403 in body)', async () => {
+// ── Admin review list ──────────────────────────────────────────────────────
+describe('GET /api/admin/orders/review', () => {
+  it('non-admin and anonymous callers are rejected (403 in body)', async () => {
     currentUser = { uid: 'user-1', role: 'user' }
-    assert.equal((await call('GET', '/api/admin/orders/stale-pending')).status, 403)
+    assert.equal((await call('GET', '/api/admin/orders/review')).status, 403)
     currentUser = null
-    assert.equal((await call('GET', '/api/admin/orders/stale-pending')).status, 403)
+    assert.equal((await call('GET', '/api/admin/orders/review')).status, 403)
   })
 
-  it('2–6. only stale PENDING orders, oldest first, limit respected; recent/completed/failed excluded', async () => {
+  it('stale PENDING orders and every order held for review, oldest first, limit respected; recent / completed / refunded excluded', async () => {
     debitOrder(O1, { created_at: ago(300) })
     debitOrder(O2, { created_at: ago(120) })
-    debitOrder(O3, { created_at: ago(200) })
+    debitOrder(O3, { created_at: ago(200), status: 'FAILED', financial_status: 'REVIEW_REQUIRED' })
     debitOrder('recent', { created_at: ago(10) })
     debitOrder('done', { status: 'COMPLETED' })
-    debitOrder('refunded', { status: 'FAILED' })
-    const all = await call('GET', '/api/admin/orders/stale-pending?olderThanMinutes=60&limit=50')
+    debitOrder('refunded', { status: 'FAILED', financial_status: 'REFUNDED' })
+    const all = await call('GET', '/api/admin/orders/review?olderThanMinutes=60&limit=50')
     assert.deepEqual(all.json.data.orders.map((o: any) => o.orderId), [O1, O3, O2])
-    const limited = await call('GET', '/api/admin/orders/stale-pending?limit=2')
+    assert.deepEqual(all.json.data.orders.map((o: any) => o.financialStatus), ['DEBITED', 'REVIEW_REQUIRED', 'DEBITED'])
+    const limited = await call('GET', '/api/admin/orders/review?limit=2')
     assert.deepEqual(limited.json.data.orders.map((o: any) => o.orderId), [O1, O3])
   })
 
-  it('7–8. carries amount, target, provider, dispatch flag and last vendor answer; no vendor request (contact details)', async () => {
+  it('carries reference, amount, target, provider, statuses, dispatch flag and last vendor answer; no vendor request (contact details)', async () => {
     debitOrder(O1, { vendor_response: { stage: 'payment-lookup', responseCode: '25', message: 'No transaction found with identity', error: null, recordedAt: ago(100) } })
-    const [o] = (await call('GET', '/api/admin/orders/stale-pending')).json.data.orders
+    const [o] = (await call('GET', '/api/admin/orders/review')).json.data.orders
     assert.equal(o.paymentReference, `ref_${O1}`)
     assert.equal(o.amount, 100)
     assert.equal(o.targetIdentifier, '08031234567')
     assert.equal(o.serviceProvider, 'CORALPAY')
+    assert.equal(o.status, 'PENDING_FULFILLMENT')
     assert.equal(o.dispatched, true)
     assert.equal(o.lastVendorResponse.responseCode, '25')
     assert.equal(JSON.stringify(o).includes('buyer@example.com'), false)
@@ -347,7 +353,7 @@ describe('phase 3 — GET /api/admin/orders/stale-pending', () => {
   it('read-only: no vendor call, no DB write, no RPC, wallet unchanged', async () => {
     debitOrder(O1)
     const before = balance()
-    await call('GET', '/api/admin/orders/stale-pending')
+    await call('GET', '/api/admin/orders/review')
     assert.equal(vendorUrls.length, 0)
     assert.equal(writes, 0)
     assert.equal(rpcCalls, 0)
@@ -355,8 +361,8 @@ describe('phase 3 — GET /api/admin/orders/stale-pending', () => {
   })
 })
 
-// ── PHASE 4 — reconciliation decision matrix (real CoralPay adapter) ──────
-describe('phase 4 — reconciliation decisions', () => {
+// ── Reconciliation (real CoralPay adapter) ─────────────────────────────────
+describe('reconciliation decisions', () => {
   it('never dispatched → not touched by reconciliation (admin refund only)', async () => {
     debitOrder(O1, { vendor_request: null })
     const s = await reconcilePendingOrders(supabase as any)
@@ -364,16 +370,19 @@ describe('phase 4 — reconciliation decisions', () => {
     assert.equal(vendorUrls.length, 0)
   })
 
-  it('documented terminal failure (06 + FAILED) → refunded exactly the debit, once', async () => {
+  it('06 + FAILED → order FAILED, held for review, failure evidence kept; no credit, balance unchanged', async () => {
     debitOrder(O1)
     vendorReplies = [failedVend(`ref_${O1}`)]
     const s = await reconcilePendingOrders(supabase as any)
-    assert.equal(s.refunded, 1)
-    assert.equal(balance(), 10_000)
-    assert.equal(credits(O1).length, 1)
+    assert.equal(s.failedForReview, 1)
+    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REVIEW_REQUIRED'])
+    assert.equal(orders[0]!.vendor_response.responseCode, '06')
+    assert.equal(rpcCalls, 0)
+    assert.equal(credits(O1).length, 0)
+    assert.equal(balance(), 9_900)
   })
 
-  it('confirmed terminal delivery (doc sample) → COMPLETED, no refund, debit stands', async () => {
+  it('00 + CONFIRMED (doc sample) → COMPLETED, no refund, debit stands', async () => {
     debitOrder(O1)
     vendorReplies = [docSuccess(`ref_${O1}`)]
     const s = await reconcilePendingOrders(supabase as any)
@@ -390,32 +399,49 @@ describe('phase 4 — reconciliation decisions', () => {
     ['lookup timeout', () => new Error('[GET] timeout')],
     ['HTTP 404 without envelope', () => httpError(404, '')],
     ['HTTP 500', () => httpError(500, '<html>')],
-    ['code 25 (no record)', () => httpError(404, SANDBOX_25)],
   ] as const) {
-    it(`${label} → unresolved: still PENDING, no refund, no completion`, async () => {
+    it(`${label} → still PENDING (requeried next run), no refund, no completion`, async () => {
       debitOrder(O1)
       vendorReplies = [reply()]
       const s = await reconcilePendingOrders(supabase as any)
       assert.equal(s.stillPending, 1)
-      assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
+      assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['PENDING_FULFILLMENT', 'DEBITED'])
       assert.equal(balance(), 9_900)
       assert.equal(credits(O1).length, 0)
     })
   }
 
-  it('duplicate reconciliation → one credit only; settled orders are not requeried', async () => {
+  for (const [label, reply] of [
+    ['code 25 (no record)', () => httpError(404, SANDBOX_25)],
+    ['code 96', () => ({ error: true, status: 'failed', message: 'System malfunction', responseCode: '96', responseData: { paymentReference: `ref_${O1}`, statusCode: '96' } })],
+    ['unknown code 77', () => ({ error: true, status: 'x', message: 'x', responseCode: '77' })],
+    ['conflicting 00 + FAILED', () => ({ ...docSuccess(`ref_${O1}`), responseData: { ...docSuccess(`ref_${O1}`).responseData, vendStatus: 'FAILED' } })],
+  ] as const) {
+    it(`${label} → held for review (stays PENDING_FULFILLMENT), not requeried again, no refund`, async () => {
+      debitOrder(O1)
+      vendorReplies = [reply(), docSuccess(`ref_${O1}`)]
+      const s = await reconcilePendingOrders(supabase as any)
+      assert.equal(s.review, 1)
+      assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['PENDING_FULFILLMENT', 'REVIEW_REQUIRED'])
+      assert.equal((await reconcilePendingOrders(supabase as any)).checked, 0)
+      assert.equal(rpcCalls, 0)
+      assert.equal(balance(), 9_900)
+    })
+  }
+
+  it('repeated reconciliation → no credit ever; settled / held orders are not requeried', async () => {
     debitOrder(O1)
     vendorReplies = [failedVend(`ref_${O1}`), failedVend(`ref_${O1}`)]
     await reconcilePendingOrders(supabase as any)
     const second = await reconcilePendingOrders(supabase as any)
     assert.equal(second.checked, 0)
-    assert.equal(credits(O1).length, 1)
-    assert.equal(balance(), 10_000)
+    assert.equal(credits(O1).length, 0)
+    assert.equal(balance(), 9_900)
   })
 
   it('already COMPLETED / FAILED orders are never selected', async () => {
     debitOrder(O1, { status: 'COMPLETED' })
-    debitOrder(O2, { status: 'FAILED' })
+    debitOrder(O2, { status: 'FAILED', financial_status: 'REFUNDED' })
     assert.equal((await reconcilePendingOrders(supabase as any)).checked, 0)
   })
 
@@ -429,39 +455,39 @@ describe('phase 4 — reconciliation decisions', () => {
   })
 })
 
-// ── PHASES 5 & 6 — admin refund route and wallet ledger ────────────────────
-describe('phase 5/6 — POST /api/admin/orders/:id/refund', () => {
-  it('1. non-admin → 403 in body, nothing refunded', async () => {
+// ── Admin refund route and wallet ledger ───────────────────────────────────
+describe('POST /api/admin/orders/:id/refund', () => {
+  it('non-admin → 403 in body, nothing refunded', async () => {
     debitOrder(O1)
     currentUser = { uid: 'user-1', role: 'user' }
     assert.equal((await refund(O1)).status, 403)
     assert.equal(rpcCalls, 0)
   })
 
-  it('2. missing or too-short reason → 400', async () => {
+  it('missing or too-short reason → 400', async () => {
     debitOrder(O1)
     assert.equal((await refund(O1, null)).status, 400)
     assert.equal((await refund(O1, 'no')).status, 400)
     assert.equal(rpcCalls, 0)
   })
 
-  it('3. nonexistent order → 404; invalid id → 400', async () => {
+  it('nonexistent order → 404; invalid id → 400', async () => {
     assert.equal((await refund(O3)).status, 404)
     assert.equal((await refund('not-a-uuid')).status, 400)
   })
 
-  it('4–6. recent, completed, already refunded → 409, no credit', async () => {
+  it('recent, completed, already refunded → 409, no credit', async () => {
     debitOrder(O1, { created_at: ago(10) })
     debitOrder(O2, { status: 'COMPLETED' })
-    debitOrder(O3, { status: 'FAILED' })
+    debitOrder(O3, { status: 'FAILED', financial_status: 'REFUNDED' })
     for (const id of [O1, O2, O3])
       assert.equal((await refund(id)).status, 409, id)
     assert.equal(rpcCalls, 0)
     assert.equal(transactions.filter(t => t.type === 'credit').length, 0)
   })
 
-  it('7. uncertain outcome (09 / timeout / bare 404) → 409 REFUND_NOT_SAFE, no credit', async () => {
-    for (const reply of [pendingVend(`ref_${O1}`, '09'), new Error('[GET] timeout'), httpError(404, '')]) {
+  it('uncertain outcome (09 / 68 / timeout / bare 404) → 409 REFUND_NOT_SAFE, no credit', async () => {
+    for (const reply of [pendingVend(`ref_${O1}`, '09'), pendingVend(`ref_${O1}`, '68'), new Error('[GET] timeout'), httpError(404, '')]) {
       orders = []
       wallets.set(USER, 10_000)
       transactions = []
@@ -471,6 +497,7 @@ describe('phase 5/6 — POST /api/admin/orders/:id/refund', () => {
       assert.equal(r.http, 409)
       assert.equal(r.json.error, 'REFUND_NOT_SAFE')
       assert.equal(credits(O1).length, 0)
+      assert.equal(balance(), 9_900)
     }
   })
 
@@ -483,76 +510,95 @@ describe('phase 5/6 — POST /api/admin/orders/:id/refund', () => {
     assert.equal(balance(), 9_900)
   })
 
-  it('8–13. terminal failure → refunded once: exact amount, admin + reason recorded, audit logged, repeat rejected, no vend', async () => {
-    debitOrder(O1, { amount: 100 })
-    assert.equal(balance(), 9_900)
+  it('06 + FAILED → 409 REVERSAL_POLICY_UNCONFIRMED with evidence; FAILED + REVIEW_REQUIRED; repeat still blocked; no credit, no vend', async () => {
+    debitOrder(O1, { vendor_response: { stage: 'process-payment', responseCode: '06', message: 'Vend failed', error: null, recordedAt: ago(100) } })
     vendorReplies = [failedVend(`ref_${O1}`)]
 
     const r = await refund(O1)
-    assert.equal(r.status, 200)
-    assert.equal(r.json.data.outcome, 'REFUNDED')
-    assert.equal(r.json.data.basis, 'VENDOR_FAILED')
+    assert.equal(r.http, 409)
+    assert.equal(r.json.error, 'REVERSAL_POLICY_UNCONFIRMED')
+    assert.equal(r.json.data.evidence.previousVendorResponse.responseCode, '06')
+    assert.equal(r.json.data.evidence.requery.status, 'FAILED')
+    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REVIEW_REQUIRED'])
+    assert.ok(logs.some(l => l.includes('"event":"admin.order_refund.result"') && l.includes('"adminUid":"admin-1"') && l.includes('REVERSAL_POLICY_UNCONFIRMED')))
 
-    // Ledger: debit 100, credit 100, balance restored exactly
-    assert.equal(balance(), 10_000)
-    const [credit] = credits(O1)
-    assert.equal(credit!.amount, 100)
-    assert.equal(transactions.find(t => t.reference === `checkout_key-${O1}`)!.amount, 100)
-    assert.match(String(credit!.metadata.error_message), /Admin refund by admin-1 \[VENDOR_FAILED\]: CoralPay confirmed terminal vend failure/)
-    assert.match(orders[0]!.error_message!, /admin-1/)
+    // Repeat: no requery (stored outcome), still blocked
+    const again = await refund(O1)
+    assert.equal(again.json.error, 'REVERSAL_POLICY_UNCONFIRMED')
+    assert.equal(vendorUrls.length, 1)
 
-    // Audit log
-    assert.ok(logs.some(l => l.includes('"event":"admin.order_refund.result"') && l.includes('"adminUid":"admin-1"') && l.includes('REFUNDED')))
-
-    // Repeat → 409, still one credit
-    assert.equal((await refund(O1)).status, 409)
-    assert.equal(credits(O1).length, 1)
-    assert.equal(balance(), 10_000)
-
+    assert.equal(rpcCalls, 0)
+    assert.equal(credits(O1).length, 0)
+    assert.equal(balance(), 9_900)
     assert.equal(sentVend(), false)
   })
 
-  it('never dispatched → refunded without a vendor call', async () => {
-    debitOrder(O1, { vendor_request: null })
-    const r = await refund(O1)
-    assert.equal(r.json.data.basis, 'NOT_DISPATCHED')
-    assert.equal(vendorUrls.length, 0)
-    assert.equal(balance(), 10_000)
-  })
-
-  it('code 25 → two steps [F3 fixed]: 409 NEEDS_CONFIRMATION + evidence, then confirmNoVendorRecord refunds once', async () => {
+  it('code 25 → 409 REVERSAL_POLICY_UNCONFIRMED, even with confirmNoVendorRecord; held for review; no credit', async () => {
     debitOrder(O1, { vendor_response: { stage: 'payment-lookup', responseCode: null, message: null, error: 'Outcome unknown: fetch failed', recordedAt: ago(100) } })
     vendorReplies = [httpError(404, SANDBOX_25), httpError(404, SANDBOX_25)]
 
     const first = await refund(O1)
     assert.equal(first.http, 409)
-    assert.equal(first.json.error, 'NEEDS_CONFIRMATION')
+    assert.equal(first.json.error, 'REVERSAL_POLICY_UNCONFIRMED')
     assert.equal(first.json.data.evidence.previousVendorResponse.error, 'Outcome unknown: fetch failed')
-    assert.equal(balance(), 9_900)
-    assert.equal(credits(O1).length, 0)
+    assert.equal(first.json.data.financialStatus, 'REVIEW_REQUIRED')
 
-    const confirmed = await call('POST', `/api/admin/orders/${O1}/refund`, { reason: 'Never reached CoralPay (placeholder URL)', confirmNoVendorRecord: true })
-    assert.equal(confirmed.status, 200)
-    assert.equal(confirmed.json.data.basis, 'NO_VENDOR_RECORD_CONFIRMED')
-    assert.equal(balance(), 10_000)
-    assert.equal(credits(O1).length, 1)
+    const forced = await call('POST', `/api/admin/orders/${O1}/refund`, { reason: 'Never reached CoralPay (placeholder URL)', confirmNoVendorRecord: true })
+    assert.equal(forced.http, 409)
+    assert.equal(forced.json.error, 'REVERSAL_POLICY_UNCONFIRMED')
+
+    assert.equal(rpcCalls, 0)
+    assert.equal(credits(O1).length, 0)
+    assert.equal(balance(), 9_900)
     assert.equal(sentVend(), false)
   })
 
-  it('confirmNoVendorRecord with a 09 requery → still refused', async () => {
-    debitOrder(O1)
-    vendorReplies = [pendingVend(`ref_${O1}`, '09')]
-    const r = await call('POST', `/api/admin/orders/${O1}/refund`, { reason: 'try to force it', confirmNoVendorRecord: true })
-    assert.equal(r.json.error, 'REFUND_NOT_SAFE')
-    assert.equal(credits(O1).length, 0)
+  for (const [label, reply] of [
+    ['code 96', () => ({ error: true, status: 'failed', message: 'System malfunction', responseCode: '96' })],
+    ['unknown code', () => ({ error: true, status: 'x', message: 'x', responseCode: '77' })],
+    ['conflicting 06 + CONFIRMED', () => ({ ...failedVend(`ref_${O1}`), responseData: { ...failedVend(`ref_${O1}`).responseData, vendStatus: 'CONFIRMED' } })],
+  ] as const) {
+    it(`${label} → 409 REVERSAL_POLICY_UNCONFIRMED, no credit`, async () => {
+      debitOrder(O1)
+      vendorReplies = [reply()]
+      const r = await refund(O1)
+      assert.equal(r.json.error, 'REVERSAL_POLICY_UNCONFIRMED')
+      assert.equal(rpcCalls, 0)
+      assert.equal(balance(), 9_900)
+    })
+  }
+
+  it('never dispatched → refunded once: exact amount, admin + reason recorded, no vendor call; repeat → 409', async () => {
+    debitOrder(O1, { vendor_request: null })
+    const r = await refund(O1)
+    assert.equal(r.status, 200)
+    assert.equal(r.json.data.basis, 'NOT_DISPATCHED')
+    assert.equal(vendorUrls.length, 0)
+    assert.equal(balance(), 10_000)
+    const [credit] = credits(O1)
+    assert.equal(credit!.amount, 100)
+    assert.equal(transactions.find(t => t.reference === `checkout_key-${O1}`)!.amount, 100)
+    assert.match(String(credit!.metadata.error_message), /Admin refund by admin-1 \[NOT_DISPATCHED\]: CoralPay confirmed terminal vend failure/)
+    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REFUNDED'])
+
+    assert.equal((await refund(O1)).status, 409)
+    assert.equal(credits(O1).length, 1)
+    assert.equal(balance(), 10_000)
   })
 
-  it('concurrent double refund → exactly one credit (RPC status guard + unique refund reference)', async () => {
-    debitOrder(O1)
-    vendorReplies = [failedVend(`ref_${O1}`), failedVend(`ref_${O1}`)]
+  it('concurrent double refund → exactly one credit (RPC guards + unique refund reference)', async () => {
+    debitOrder(O1, { vendor_request: null })
     const results = await Promise.all([refund(O1), refund(O1)])
     assert.equal(results.filter(r => r.status === 200).length, 1)
     assert.equal(credits(O1).length, 1)
     assert.equal(balance(), 10_000)
+  })
+
+  it('refund RPC refuses an amount that differs from the order amount; no credit', async () => {
+    debitOrder(O1, { vendor_request: null })
+    assert.equal(await rollbackOrder(supabase as any, O1, USER, 500, 'wrong amount'), false)
+    assert.equal(credits(O1).length, 0)
+    assert.equal(balance(), 9_900)
+    assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
   })
 })

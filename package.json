@@ -18,7 +18,7 @@
     "db:baseline": "node --no-warnings --experimental-strip-types server/database/mark-baseline.ts",
     "db:sync": "pnpm db:migrate && pnpm db:types",
     "typecheck": "nuxt typecheck",
-    "test": "node --no-warnings --experimental-transform-types --import ./server/tests/register.mjs --test server/utils/catalog-taxonomy.test.ts server/tests/checkout-pricing.test.ts server/tests/coralpay-service.test.ts server/tests/fulfill.test.ts server/tests/reconcile.test.ts server/tests/admin-refund.test.ts server/tests/m8-audit.test.ts",
+    "test": "node --no-warnings --experimental-transform-types --import ./server/tests/register.mjs --test server/utils/catalog-taxonomy.test.ts server/tests/checkout-pricing.test.ts server/tests/coralpay-service.test.ts server/tests/fulfill.test.ts server/tests/reconcile.test.ts server/tests/admin-refund.test.ts server/tests/reversal-policy-integration.test.ts server/tests/reversal-policy.test.ts",
     "db:types": "supabase gen types typescript --linked > types/supabase-schema.ts && node --require ./polyfill.cjs ./node_modules/eslint/bin/eslint.js --fix types/supabase-schema.ts"
   },
   "dependencies": {

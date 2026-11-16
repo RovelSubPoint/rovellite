@@ -2,6 +2,7 @@ import type { Supabase, VendorAdapter, VendResult } from '#server/utils/fulfillm
 import { z } from 'zod'
 import { applyVendResult, orderVendHooks, rollbackOrder } from '#server/utils/fulfillment/order-state'
 import { VENDOR_ADAPTERS } from '#server/utils/fulfillment/providers'
+import { decideReversal } from '#server/utils/fulfillment/reversal-policy'
 
 // Schema & Types
 export const fulfillmentPayloadSchema = z.object({
@@ -26,8 +27,9 @@ export type FulfillmentPayload = z.infer<typeof fulfillmentPayloadSchema>
  * SUCCESS → order COMPLETED with the vendor payload.
  * PENDING → outcome not definitely known: left PENDING_FULFILLMENT with a
  *   reconciliation flag (NEVER auto-reversed — the vendor may still settle).
- * FAILED, or an error before dispatch → rolled back: order FAILED, wallet
- *   refunded, CREDIT transaction logged.
+ * FAILED / REVIEW_REQUIRED → held for review; refunded only if reversal-policy allows.
+ * An error before dispatch → refunded (NOT_DISPATCHED): order FAILED + REFUNDED,
+ *   CREDIT transaction logged.
  */
 export async function fulfillOrder(
   supabase: Supabase,
@@ -58,10 +60,12 @@ export async function fulfillOrder(
     result = await adapter.vend(supabase, validatedPayload, orderVendHooks(supabase, orderId))
   }
   catch (error) {
-    // Thrown before anything reached the vendor — safe to refund
+    // Thrown before anything reached the vendor — the policy allows a refund
     const message = error instanceof Error ? error.message : String(error)
     console.error('[fulfillment] Vendor fulfillment failed before dispatch:', { orderId, error: message })
-    await rollbackOrder(supabase, orderId, userId, amount, message)
+    const decision = decideReversal({ dispatched: false })
+    if (decision.allowed)
+      await rollbackOrder(supabase, orderId, userId, amount, `[${decision.basis}] ${message}`)
     return
   }
 

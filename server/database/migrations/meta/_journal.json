@@ -36,6 +36,13 @@
       "when": 1794444422293,
       "tag": "0004_neutralize_handle_new_user",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1794678336471,
+      "tag": "0005_order_financial_status",
+      "breakpoints": true
     }
   ]
 }

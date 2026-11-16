@@ -6,8 +6,15 @@ import type { createAdminSupabaseClient } from '#server/utils/supabase'
 
 export type Supabase = ReturnType<typeof createAdminSupabaseClient>
 
-/** What the vendor definitely said. Only FAILED may be refunded. */
-export type VendStatus = 'SUCCESS' | 'PENDING' | 'FAILED'
+/**
+ * What the vendor said:
+ * SUCCESS         delivered
+ * FAILED          the vendor definitively reported failure (CoralPay 06 + FAILED)
+ * PENDING         still settling, or no vendor reply (transport error): requery
+ * REVIEW_REQUIRED unresolved (CoralPay 25 / 96 / unknown / conflicting): manual review
+ * Whether any of these permits a refund is decided by reversal-policy.ts only.
+ */
+export type VendStatus = 'SUCCESS' | 'PENDING' | 'FAILED' | 'REVIEW_REQUIRED'
 
 export interface VendResult {
   status: VendStatus
@@ -15,13 +22,8 @@ export interface VendResult {
   token: string | null
   /** Vendor payload stored as orders.vendor_response on success */
   raw: Record<string, Json> | null
-  /** Why the vend failed or is still pending */
+  /** Why the vend failed, is pending or needs review */
   reason?: string
-  /**
-   * PENDING only: the vendor reported it has no record of the transaction
-   * (CoralPay 25). Never refunded automatically — only an admin refund acts on it.
-   */
-  noVendorRecord?: boolean
 }
 
 /** One vendor exchange (reply or transport error), stored as orders.vendor_response */

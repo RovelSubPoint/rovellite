@@ -16,30 +16,35 @@ export interface ReconcileOptions {
 export interface ReconcileSummary {
   checked: number
   completed: number
-  refunded: number
+  /** Vendor reported failure (06): order FAILED, held for review — not refunded */
+  failedForReview: number
+  /** Unresolved (25 / 96 / unknown / conflicting): held for review, no longer requeried */
+  review: number
   stillPending: number
   errors: string[]
 }
 
 /**
  * Requeries each dispatched PENDING_FULFILLMENT order once, oldest first, and
- * applies the result: SUCCESS → COMPLETED, FAILED (definite) → refund,
- * otherwise left pending with updated_at bumped so the next run moves on.
- * Orders never dispatched (no vendor_request, e.g. held for an amount mismatch)
- * are skipped.
+ * applies the result through applyVendResult (refunds only if reversal-policy
+ * allows): SUCCESS → COMPLETED; FAILED / REVIEW_REQUIRED → held for review;
+ * PENDING → updated_at bumped so the next run moves on. Skipped: orders never
+ * dispatched (no vendor_request, e.g. held for an amount mismatch) and orders
+ * already held for review (financial_status REVIEW_REQUIRED) — those are an admin decision.
  */
 export async function reconcilePendingOrders(
   supabase: Supabase,
   { olderThanMinutes = 15, limit = 50 }: ReconcileOptions = {},
   adapters: Readonly<Record<string, VendorAdapter>> = VENDOR_ADAPTERS,
 ): Promise<ReconcileSummary> {
-  const summary: ReconcileSummary = { checked: 0, completed: 0, refunded: 0, stillPending: 0, errors: [] }
+  const summary: ReconcileSummary = { checked: 0, completed: 0, failedForReview: 0, review: 0, stillPending: 0, errors: [] }
   const cutoff = new Date(Date.now() - olderThanMinutes * 60_000).toISOString()
 
   const { data: orders, error } = await supabase
     .from('orders')
     .select('id, user_id, amount, subscription_plans(service_provider)')
     .eq('status', 'PENDING_FULFILLMENT')
+    .eq('financial_status', 'DEBITED')
     .not('vendor_request', 'is', null)
     .lt('updated_at', cutoff)
     .order('updated_at', { ascending: true })
@@ -64,7 +69,9 @@ export async function reconcilePendingOrders(
       if (result.status === 'SUCCESS')
         summary.completed++
       else if (result.status === 'FAILED')
-        summary.refunded++
+        summary.failedForReview++
+      else if (result.status === 'REVIEW_REQUIRED')
+        summary.review++
       else
         summary.stillPending++
     }

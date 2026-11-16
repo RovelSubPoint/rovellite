@@ -3,6 +3,8 @@ import { boolean, check, foreignKey, index, integer, jsonb, numeric, pgEnum, pgP
 
 export const bvnVerificationStatus = pgEnum('bvn_verification_status', ['pending', 'processing', 'verified', 'name_mismatch', 'bvn_invalid', 'service_error', 'failed'])
 export const orderStatus = pgEnum('order_status', ['PENDING_FULFILLMENT', 'COMPLETED', 'FAILED'])
+// What happened to the money, independent of fulfillment: a vendor failure is not a refund
+export const orderFinancialStatus = pgEnum('order_financial_status', ['DEBITED', 'REFUNDED', 'REVIEW_REQUIRED'])
 export const serviceProvider = pgEnum('service_provider', ['CORALPAY', 'SOCHITEL'])
 export const userRole = pgEnum('user_role', ['user', 'admin'])
 export const userStatus = pgEnum('user_status', ['active', 'suspended', 'blocked'])
@@ -253,6 +255,7 @@ export const orders = pgTable('orders', {
   targetIdentifier: text('target_identifier').notNull(),
   amount: numeric({ precision: 12, scale: 2 }).notNull(),
   status: orderStatus().default('PENDING_FULFILLMENT').notNull(),
+  financialStatus: orderFinancialStatus('financial_status').default('DEBITED').notNull(),
   vendorRequest: jsonb('vendor_request'),
   vendorResponse: jsonb('vendor_response'),
   errorMessage: text('error_message'),

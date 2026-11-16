@@ -48,12 +48,11 @@ function reply(responseCode: string, extra: Record<string, unknown> = {}) {
 const {
   CoralPayOutcomeUnknownError,
   customerLookup,
-  extractVendToken,
   getPackagesByBillerSlug,
-  interpretResponse,
   paymentLookup,
   processPayment,
 } = await import('#server/utils/coralpay-service')
+const { classifyCoralPayResponse, extractVendToken } = await import('#server/utils/coralpay/response-classifier')
 
 const SANDBOX_URL = 'https://sandbox.coralpay.test/coralpay-vas/api'
 const PRODUCTION_URL = 'https://vas.coralpay.test/coralpay-vas/api'
@@ -76,78 +75,76 @@ beforeEach(() => {
   calls = []
 })
 
-describe('interpretResponse (VAS API v1.9.3)', () => {
+describe('classifyCoralPayResponse (VAS API v1.9.3)', () => {
   const REF = 'ref_order-1'
   /** A vend reply with vendStatus + statusCode, as the doc and sandbox return it */
   const vend = (code: string, vendStatus: string, extra: Record<string, unknown> = {}) =>
-    reply(code, { statusCode: code, vendStatus, paymentReference: REF, ...extra }) as any
+    ({ ...reply(code, { statusCode: code, vendStatus, paymentReference: REF, ...extra }), error: code !== '00' && code !== '09' && code !== '68' }) as any
+  const classify = (response: unknown, ref: string | undefined = REF) => classifyCoralPayResponse(response as any, ref).classification
 
-  it('00 + CONFIRMED + same reference → COMPLETE, carries transactionId', () => {
-    const r = interpretResponse(vend('00', 'CONFIRMED'), REF)
-    assert.equal(r.action, 'COMPLETE')
+  it('00 + CONFIRMED + error false + same reference → SUCCESS, carries transactionId', () => {
+    const r = classifyCoralPayResponse(vend('00', 'CONFIRMED'), REF)
+    assert.equal(r.classification, 'SUCCESS')
     assert.equal(r.transactionId, 'tx-1')
   })
 
-  it('envelope 00 but vendStatus PENDING / AWAITING_SERVICE_PROVIDER → POLL', () => {
-    for (const status of ['PENDING', 'AWAITING_SERVICE_PROVIDER'])
-      assert.equal(interpretResponse(reply('00', { vendStatus: status }) as any, REF).action, 'POLL', status)
+  it('06 + FAILED → FAILURE_REVIEW_REQUIRED (a failure, never by itself a refund)', () => {
+    assert.equal(classify(vend('06', 'FAILED')), 'FAILURE_REVIEW_REQUIRED')
   })
 
-  it('envelope 00 but vend statusCode 09 → POLL', () => {
-    assert.equal(interpretResponse({ ...reply('00', { statusCode: '09' }), error: false } as any).action, 'POLL')
+  it('09 / 68 with PENDING, AWAITING_SERVICE_PROVIDER or no vendStatus → PENDING', () => {
+    for (const code of ['09', '68']) {
+      for (const status of ['PENDING', 'AWAITING_SERVICE_PROVIDER'])
+        assert.equal(classify(vend(code, status)), 'PENDING', `${code}/${status}`)
+      assert.equal(classify(reply(code)), 'PENDING', code)
+    }
   })
 
-  it('06 + FAILED → FAIL', () => {
-    assert.equal(interpretResponse(vend('06', 'FAILED'), REF).action, 'FAIL')
+  it('25 and 96 → REVIEW_REQUIRED (doc p.20: no reversal)', () => {
+    assert.equal(classify(reply('25')), 'REVIEW_REQUIRED')
+    assert.match(classifyCoralPayResponse(reply('25') as any, REF).reason, /no record.*25/)
+    assert.equal(classify(vend('96', 'PENDING')), 'REVIEW_REQUIRED')
   })
 
-  it('06 without vendStatus → FAIL', () => {
-    assert.equal(interpretResponse(reply('06') as any).action, 'FAIL')
+  it('unknown or missing code → REVIEW_REQUIRED', () => {
+    assert.equal(classify(reply('77')), 'REVIEW_REQUIRED')
+    assert.equal(classify({ ...reply(''), responseData: {} }), 'REVIEW_REQUIRED')
   })
 
-  it('conflicting signals (FAILED with code 00) → POLL', () => {
-    assert.equal(interpretResponse(vend('00', 'FAILED'), REF).action, 'POLL')
+  it('conflicting indicators → REVIEW_REQUIRED', () => {
+    assert.equal(classify(vend('00', 'FAILED')), 'REVIEW_REQUIRED', '00 + FAILED')
+    assert.equal(classify(vend('06', 'CONFIRMED')), 'REVIEW_REQUIRED', '06 + CONFIRMED')
+    assert.equal(classify(vend('00', 'PENDING')), 'REVIEW_REQUIRED', '00 + PENDING')
+    assert.equal(classify(vend('09', 'CONFIRMED')), 'REVIEW_REQUIRED', '09 + CONFIRMED')
+    assert.equal(classify(vend('09', 'FAILED')), 'REVIEW_REQUIRED', '09 + FAILED')
+    assert.equal(classify({ ...vend('00', 'CONFIRMED'), error: true }), 'REVIEW_REQUIRED', 'error true')
+    assert.equal(classify(reply('06')), 'REVIEW_REQUIRED', '06 without vendStatus')
   })
 
-  it('a different paymentReference → POLL, even when CONFIRMED', () => {
-    const r = interpretResponse(vend('00', 'CONFIRMED', { paymentReference: 'ref_other' }), REF)
-    assert.equal(r.action, 'POLL')
-    assert.match(r.message, /mismatch/)
+  it('00 without vendStatus → REVIEW_REQUIRED: 00 alone is never proof of delivery (vendStatus is mandatory)', () => {
+    assert.equal(classify({ ...reply('00'), error: false }), 'REVIEW_REQUIRED')
   })
 
-  it('00 without vendStatus → POLL: 00 alone is never proof of delivery (doc: vendStatus mandatory)', () => {
-    assert.equal(interpretResponse(reply('00') as any).action, 'POLL')
+  it('a different paymentReference → REVIEW_REQUIRED, even when CONFIRMED', () => {
+    const r = classifyCoralPayResponse(vend('00', 'CONFIRMED', { paymentReference: 'ref_other' }), REF)
+    assert.equal(r.classification, 'REVIEW_REQUIRED')
+    assert.match(r.reason, /mismatch/)
   })
 
-  it('00 but error=true is not treated as success', () => {
-    const r = interpretResponse({ ...reply('00'), error: true } as any)
-    assert.notEqual(r.action, 'COMPLETE')
+  it('paid and narration are ignored', () => {
+    assert.equal(classify(vend('00', 'CONFIRMED', { paid: false, narration: 'Vend transaction failed' })), 'SUCCESS')
+    assert.equal(classify(vend('06', 'FAILED', { paid: true, narration: 'Successful' })), 'FAILURE_REVIEW_REQUIRED')
   })
 
-  it('09 and 68 → POLL', () => {
-    for (const code of ['09', '68'])
-      assert.equal(interpretResponse(reply(code) as any).action, 'POLL', code)
-  })
-
-  it('25 and 96 → POLL (doc: never reverse funds on them)', () => {
-    for (const code of ['25', '96'])
-      assert.equal(interpretResponse(reply(code) as any).action, 'POLL', code)
+  it('the vend code is responseData.statusCode, falling back to the envelope responseCode', () => {
+    assert.equal(classify({ ...reply('00'), error: false, responseData: { statusCode: '09', vendStatus: 'PENDING', paymentReference: REF } }), 'PENDING')
+    assert.equal(classify({ ...reply(''), error: false, responseData: { statusCode: '00', vendStatus: 'CONFIRMED' } }), 'SUCCESS')
   })
 
   it('token comes from tokenData.stdToken.value (doc IKEDC sample)', () => {
-    const r = interpretResponse(vend('00', 'CONFIRMED', { tokenData: { stdToken: { value: '53268833131286689562', units: '16.3' } } }), REF)
+    const r = classifyCoralPayResponse(vend('00', 'CONFIRMED', { tokenData: { stdToken: { value: '53268833131286689562', units: '16.3' } } }), REF)
     assert.equal(r.token, '53268833131286689562')
-    assert.equal(extractVendToken({ tokenData: {} }), undefined)
-  })
-
-  it('unknown or missing code → POLL (never refund on an unknown outcome)', () => {
-    assert.equal(interpretResponse(reply('77') as any).action, 'POLL')
-    assert.equal(interpretResponse({ ...reply(''), responseData: {} } as any).action, 'POLL')
-  })
-
-  it('falls back to responseData.statusCode when responseCode is empty', () => {
-    const r = interpretResponse({ ...reply(''), error: false, responseData: { statusCode: '00', vendStatus: 'CONFIRMED' } } as any)
-    assert.equal(r.action, 'COMPLETE')
+    assert.equal(extractVendToken({ tokenData: {} } as any), undefined)
   })
 })
 
@@ -174,10 +171,10 @@ describe('processPayment', () => {
     await assert.rejects(processPayment(PAYMENT), CoralPayOutcomeUnknownError)
   })
 
-  it('vendor HTTP error carrying an envelope → returned for interpretation (06 → FAIL)', async () => {
+  it('vendor HTTP error carrying an envelope → returned for classification (06 + FAILED)', async () => {
     replies = [httpError(400, { error: true, status: 'failed', message: 'Vend failed', responseCode: '06', responseData: { statusCode: '06', vendStatus: 'FAILED', paymentReference: 'ref_order-1' } })]
     const res = await processPayment(PAYMENT)
-    assert.equal(interpretResponse(res, 'ref_order-1').action, 'FAIL')
+    assert.equal(classifyCoralPayResponse(res, 'ref_order-1').classification, 'FAILURE_REVIEW_REQUIRED')
   })
 
   it('invalid payload → validation error, nothing sent', async () => {
@@ -301,11 +298,11 @@ describe('paymentLookup', () => {
     await assert.rejects(paymentLookup({ transactionId: 'tx-1' }), { statusCode: 502 })
   })
 
-  it('hTTP 404 carrying a CoralPay envelope (25 not found) → returned as the response, interpreted as POLL', async () => {
+  it('hTTP 404 carrying a CoralPay envelope (25 not found) → returned as the response, classified REVIEW_REQUIRED', async () => {
     replies = [httpError(404, { error: true, status: 'failed', message: 'Transaction not found', responseCode: '25', responseData: null })]
     const res = await paymentLookup({ paymentReference: 'ref_order-1' })
     assert.equal(res.responseCode, '25')
-    assert.equal(interpretResponse(res, 'ref_order-1').action, 'POLL')
+    assert.equal(classifyCoralPayResponse(res, 'ref_order-1').classification, 'REVIEW_REQUIRED')
   })
 
   it('hTTP 404 without an envelope → 404 "no record", vendor URL not leaked', async () => {

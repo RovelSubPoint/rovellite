@@ -33,6 +33,7 @@ export default defineEventHandler(async (event) => {
         target_identifier,
         amount,
         status,
+        financial_status,
         vendor_tx_id,
         fulfillment_token,
         error_message,
@@ -62,6 +63,8 @@ export default defineEventHandler(async (event) => {
       targetIdentifier: order.target_identifier,
       amount: Number(order.amount),
       status: order.status,
+      // FAILED alone no longer means refunded: REFUNDED vs REVIEW_REQUIRED (held for review)
+      financialStatus: order.financial_status,
       vendorTxId: order.vendor_tx_id,
       fulfillmentToken: order.fulfillment_token,
       errorMessage: order.error_message,

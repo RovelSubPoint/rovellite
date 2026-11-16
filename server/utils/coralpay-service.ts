@@ -1,7 +1,7 @@
 // CoralPay VAS Service Layer
 // Single source of truth for all CoralPay REST interactions.
 // Encapsulates: authentication, HTTP transport, response validation,
-// caching, and ISO 8583 response code interpretation.
+// and caching. Reply classification lives in coralpay/response-classifier.ts.
 //
 // API route handlers delegate here — they never construct raw
 // CoralPay requests themselves.
@@ -17,7 +17,6 @@ import type {
 } from '#shared/types/coralpay'
 import Buffer from 'node:buffer'
 import { createError } from 'h3'
-import { isFailureCode, isSuccessCode } from '#shared/types/coralpay'
 import {
   coralPayCustomerLookupPayloadSchema,
   coralPayPaymentLookupQuerySchema,
@@ -304,81 +303,4 @@ export async function paymentLookup(query: {
   return coralPayFetch<CoralPayTransactionData>(
     `/transactions/payment-lookup/?${params.toString()}`,
   )
-}
-
-// Vend Outcome Interpretation (VAS API v1.9.3)
-
-type VendSignal = 'SUCCESS' | 'FAILED' | 'PENDING'
-
-/** 00 succeeded, 06 failed; 09/68 pending and 25/96 are requeried too (doc: never reverse on them). */
-function codeSignal(code: string): VendSignal {
-  if (isSuccessCode(code))
-    return 'SUCCESS'
-  return isFailureCode(code) ? 'FAILED' : 'PENDING'
-}
-
-function vendStatusSignal(vendStatus: string): VendSignal {
-  const status = vendStatus.toUpperCase()
-  if (status === 'CONFIRMED')
-    return 'SUCCESS'
-  return status === 'FAILED' ? 'FAILED' : 'PENDING' // PENDING, AWAITING_SERVICE_PROVIDER, unknown
-}
-
-/** The vended token for billers that return one (`tokenData.stdToken.value`, e.g. Discos). */
-export function extractVendToken(data: CoralPayTransactionData | null | undefined): string | undefined {
-  const value = data?.tokenData?.stdToken?.value
-  return typeof value === 'string' && value.length > 0 ? value : undefined
-}
-
-/**
- * Interpret a vend (process-payment) or vend enquiry (payment-lookup) response.
- * Used by the fulfillment task to decide: complete, poll, or rollback.
- *
- * The vend signals are `responseData.vendStatus` and the vend code
- * (`responseData.statusCode`, else the envelope `responseCode`):
- * - COMPLETE — `error: false`, code 00 AND `vendStatus: CONFIRMED` (the doc makes
- *              vendStatus mandatory; 00 alone is never proof of delivery)
- * - FAIL     — every signal says failure (06 / FAILED): the only refundable outcome
- * - POLL     — anything else: pending, 25, 96, unknown, conflicting signals, or a
- *              `paymentReference` that isn't the one we sent
- */
-export function interpretResponse(
-  response: CoralPayBaseResponse<CoralPayTransactionData>,
-  expectedPaymentReference?: string,
-): {
-  action: 'COMPLETE' | 'POLL' | 'FAIL'
-  code: string
-  message: string
-  customerMessage?: string
-  transactionId?: string
-  token?: string
-} {
-  const data = response.responseData
-  const code = data?.statusCode || response.responseCode || ''
-  const customerMessage = data?.customerMessage || response.message
-  const transactionId = data?.transactionId
-  const token = extractVendToken(data)
-  const result = { code, message: response.message, customerMessage, transactionId, token }
-
-  // The doc requires the echoed reference to equal ours; a different one is not our vend
-  if (expectedPaymentReference && data?.paymentReference && data.paymentReference !== expectedPaymentReference) {
-    return { ...result, action: 'POLL', message: `Payment reference mismatch: expected ${expectedPaymentReference}, got ${data.paymentReference}` }
-  }
-
-  const hasVendStatus = typeof data?.vendStatus === 'string' && data.vendStatus.length > 0
-  const signals = [codeSignal(code)]
-  if (hasVendStatus)
-    signals.push(vendStatusSignal(data!.vendStatus as string))
-
-  if (response.error === false && hasVendStatus && signals.every(s => s === 'SUCCESS')) {
-    return { ...result, action: 'COMPLETE' }
-  }
-
-  if (signals.every(s => s === 'FAILED')) {
-    return { ...result, action: 'FAIL', message: customerMessage || response.message }
-  }
-
-  // Not definitely settled — keep polling. Refunding here could pay the customer
-  // twice if the vendor settles later.
-  return { ...result, action: 'POLL', message: response.message || `Unsettled response code: ${code || '(none)'}` }
 }

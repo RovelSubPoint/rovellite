@@ -8,16 +8,20 @@ import { createAdminSupabaseClient } from '#server/utils/supabase'
 const paramsSchema = z.object({ id: z.uuid({ error: 'Invalid order id' }) })
 const bodySchema = z.object({
   reason: z.string().trim().min(5, { error: 'A reason of at least 5 characters is required' }).max(300),
-  // Second step for a vendor "Not found" (25): only set after reviewing the evidence the first call returned
-  confirmNoVendorRecord: z.boolean().optional(),
 })
 
+const DENIED_MESSAGES = {
+  VENDOR_CONFIRMED_DELIVERY: 'The vendor confirms this order was delivered; it was marked COMPLETED and not refunded.',
+  REFUND_NOT_SAFE: 'Not refunded: the vendor outcome is not settled; it may still be delivered.',
+  REVERSAL_POLICY_UNCONFIRMED: 'Not refunded: CoralPay has not confirmed in writing that this outcome may be reversed. The order is held for review.',
+} as const
+
 /**
- * Admin API Endpoint: refund a stale PENDING_FULFILLMENT order after a final
- * vendor requery (see `fulfillment/admin-refund.ts` for the rules). Refunds when
- * nothing was dispatched or the vendor definitely failed. A vendor "Not found"
- * (25) first returns 409 NEEDS_CONFIRMATION with the evidence; repeating with
- * `confirmNoVendorRecord: true` refunds. A confirmed delivery completes the order.
+ * Admin API Endpoint: request a refund for an order needing review (see
+ * `fulfillment/admin-refund.ts`). `fulfillment/reversal-policy.ts` decides; under
+ * the current policy only an order never sent to the vendor is refunded. Every
+ * denial is a 409 with a stable code (VENDOR_CONFIRMED_DELIVERY, REFUND_NOT_SAFE,
+ * REVERSAL_POLICY_UNCONFIRMED) and the vendor evidence. There is no override.
  * Automatically guarded by `server/middleware/admin-guard.ts` (requires admin role).
  */
 export default defineEventHandler(async (event) => {
@@ -26,28 +30,17 @@ export default defineEventHandler(async (event) => {
 
   try {
     ;({ id: orderId } = await getValidatedRouterParams(event, paramsSchema.parse))
-    const { reason, confirmNoVendorRecord } = await readValidatedBody(event, bodySchema.parse)
+    const { reason } = await readValidatedBody(event, bodySchema.parse)
 
     console.warn(JSON.stringify({ event: 'admin.order_refund.request', adminUid, orderId }))
-    const result = await adminRefundOrder(createAdminSupabaseClient(), orderId, { adminUid, reason, confirmNoVendorRecord })
-    console.warn(JSON.stringify({ event: 'admin.order_refund.result', adminUid, ...result }))
+    const result = await adminRefundOrder(createAdminSupabaseClient(), orderId, { adminUid, reason })
+    console.warn(JSON.stringify({ event: 'admin.order_refund.result', adminUid, orderId, outcome: result.outcome, ...(result.outcome === 'REFUNDED' ? { basis: result.basis } : { code: result.code }) }))
 
     if (result.outcome === 'REFUNDED') {
       return apiResponse.success(result, `Order refunded (₦${result.amount}).`)
     }
-    if (result.outcome === 'COMPLETED') {
-      event.node.res.statusCode = 409
-      return apiResponse.error('The vendor confirms this order was delivered; it was marked COMPLETED and not refunded.', 409, 'VENDOR_CONFIRMED_DELIVERY')
-    }
-    if (result.outcome === 'NEEDS_CONFIRMATION') {
-      event.node.res.statusCode = 409
-      return {
-        ...apiResponse.error('CoralPay reports no record of this transaction (25). Review the evidence; repeat with "confirmNoVendorRecord": true to refund.', 409, 'NEEDS_CONFIRMATION'),
-        data: result,
-      }
-    }
     event.node.res.statusCode = 409
-    return apiResponse.error(`Not refunded: ${result.reason}`, 409, 'REFUND_NOT_SAFE')
+    return { ...apiResponse.error(DENIED_MESSAGES[result.code], 409, result.code), data: result }
   }
   catch (error) {
     console.warn(JSON.stringify({
