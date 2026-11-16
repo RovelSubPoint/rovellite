@@ -18,7 +18,7 @@ g.useStorage = () => ({
 })
 
 // ── Supabase fake: orders table with the filters reconcile uses ────────────
-interface Order { id: string, user_id: string, amount: number, status: string, vendor_request: unknown, updated_at: string, provider: string, error_message?: string }
+interface Order { id: string, user_id: string, amount: number, status: string, financial_status: string, vendor_request: unknown, updated_at: string, provider: string, error_message?: string }
 let orders: Order[]
 let rpcCalls: { name: string, args: Record<string, any> }[]
 const OLD = new Date(Date.now() - 60 * 60_000).toISOString()
@@ -63,6 +63,7 @@ const supabase = {
     rpcCalls.push({ name, args })
     const order = orders.find(o => o.id === args.p_order_id)!
     order.status = 'FAILED'
+    order.financial_status = 'REFUNDED'
     return { data: { success: true }, error: null }
   },
 } as any
@@ -92,7 +93,7 @@ function result(status: VendResult['status'], extra: Partial<VendResult> = {}): 
 }
 
 function order(id: string, extra: Partial<Order> = {}): Order {
-  return { id, user_id: 'user-1', amount: 100, status: 'PENDING_FULFILLMENT', vendor_request: { packageSlug: 'mtn_vtu' }, updated_at: OLD, provider: 'CORALPAY', ...extra }
+  return { id, user_id: 'user-1', amount: 100, status: 'PENDING_FULFILLMENT', financial_status: 'DEBITED', vendor_request: { packageSlug: 'mtn_vtu' }, updated_at: OLD, provider: 'CORALPAY', ...extra }
 }
 
 beforeEach(() => {
@@ -114,15 +115,34 @@ describe('reconcilePendingOrders', () => {
     assert.equal(adapter.vendCalls, 0)
   })
 
-  it('requery FAILED (definite) → refunded exactly once', async () => {
+  it('requery FAILED (06) → FAILED + REVIEW_REQUIRED, never refunded (reversal policy)', async () => {
     orders = [order('o1')]
     const summary = await reconcilePendingOrders(supabase, {}, { CORALPAY: requeryAdapter({ o1: result('FAILED', { reason: 'Vend failed' }) }) })
-    assert.equal(rpcCalls.length, 1)
-    assert.equal(rpcCalls[0]!.args.p_error_message, 'Vend failed')
-    assert.equal(summary.refunded, 1)
+    assert.equal(rpcCalls.length, 0)
+    assert.equal(orders[0]!.status, 'FAILED')
+    assert.equal(orders[0]!.financial_status, 'REVIEW_REQUIRED')
+    assert.match(orders[0]!.error_message!, /REVERSAL_POLICY_UNCONFIRMED.*Vend failed/)
+    assert.equal(summary.failedForReview, 1)
   })
 
-  it('requery PENDING (09 / 25 / lookup error) → untouched, updated_at bumped, no refund', async () => {
+  it('requery REVIEW_REQUIRED (25 / 96 / unknown) → held for review, stays pending, no refund', async () => {
+    orders = [order('o1')]
+    const summary = await reconcilePendingOrders(supabase, {}, { CORALPAY: requeryAdapter({ o1: result('REVIEW_REQUIRED', { reason: 'CoralPay has no record of this transaction (25)' }) }) })
+    assert.equal(rpcCalls.length, 0)
+    assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
+    assert.equal(orders[0]!.financial_status, 'REVIEW_REQUIRED')
+    assert.equal(summary.review, 1)
+  })
+
+  it('orders held for review are not requeried again', async () => {
+    orders = [order('held', { financial_status: 'REVIEW_REQUIRED' })]
+    const adapter = requeryAdapter({})
+    const summary = await reconcilePendingOrders(supabase, {}, { CORALPAY: adapter })
+    assert.equal(summary.checked, 0)
+    assert.deepEqual(adapter.requeried, [])
+  })
+
+  it('requery PENDING (09 / 68 / lookup error) → untouched, updated_at bumped, no refund', async () => {
     orders = [order('o1')]
     const summary = await reconcilePendingOrders(supabase, {}, { CORALPAY: requeryAdapter({ o1: result('PENDING') }) })
     assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')

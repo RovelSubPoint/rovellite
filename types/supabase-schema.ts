@@ -265,6 +265,7 @@ export interface Database {
           amount: number
           created_at: string
           error_message: string | null
+          financial_status: Database['public']['Enums']['order_financial_status']
           fulfillment_token: string | null
           id: string
           idempotency_key: string
@@ -281,6 +282,7 @@ export interface Database {
           amount: number
           created_at?: string
           error_message?: string | null
+          financial_status?: Database['public']['Enums']['order_financial_status']
           fulfillment_token?: string | null
           id?: string
           idempotency_key: string
@@ -297,6 +299,7 @@ export interface Database {
           amount?: number
           created_at?: string
           error_message?: string | null
+          financial_status?: Database['public']['Enums']['order_financial_status']
           fulfillment_token?: string | null
           id?: string
           idempotency_key?: string
@@ -712,6 +715,7 @@ export interface Database {
         | 'bvn_invalid'
         | 'service_error'
         | 'failed'
+      order_financial_status: 'DEBITED' | 'REFUNDED' | 'REVIEW_REQUIRED'
       order_status: 'PENDING_FULFILLMENT' | 'COMPLETED' | 'FAILED'
       service_provider: 'CORALPAY' | 'SOCHITEL'
       user_role: 'user' | 'admin'
@@ -855,6 +859,7 @@ export const Constants = {
         'service_error',
         'failed',
       ],
+      order_financial_status: ['DEBITED', 'REFUNDED', 'REVIEW_REQUIRED'],
       order_status: ['PENDING_FULFILLMENT', 'COMPLETED', 'FAILED'],
       service_provider: ['CORALPAY', 'SOCHITEL'],
       user_role: ['user', 'admin'],

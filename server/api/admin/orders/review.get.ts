@@ -2,7 +2,7 @@ import { defineEventHandler, getValidatedQuery } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { handleUtilityError } from '#server/utils/error-handler'
-import { listStalePendingOrders, STALE_PENDING_MIN_AGE_MINUTES } from '#server/utils/fulfillment/admin-refund'
+import { listReviewOrders, STALE_PENDING_MIN_AGE_MINUTES } from '#server/utils/fulfillment/admin-refund'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
 const querySchema = z.object({
@@ -11,18 +11,19 @@ const querySchema = z.object({
 })
 
 /**
- * Admin API Endpoint: orders still PENDING_FULFILLMENT after
- * STALE_PENDING_MIN_AGE_MINUTES (default), oldest first — the ones
- * reconciliation can't settle. Refund one with POST /api/admin/orders/:id/refund.
+ * Admin API Endpoint: orders needing review, oldest first — PENDING_FULFILLMENT
+ * after STALE_PENDING_MIN_AGE_MINUTES (default) plus every order held for review
+ * (financial_status REVIEW_REQUIRED, e.g. CoralPay 06 / 25 / 96).
+ * Request a refund with POST /api/admin/orders/:id/refund (reversal-policy decides).
  * Automatically guarded by `server/middleware/admin-guard.ts` (requires admin role).
  */
 export default defineEventHandler(async (event) => {
   try {
     const query = await getValidatedQuery(event, querySchema.parse)
-    const orders = await listStalePendingOrders(createAdminSupabaseClient(), query)
-    return apiResponse.success({ orders, count: orders.length }, 'Stale pending orders retrieved')
+    const orders = await listReviewOrders(createAdminSupabaseClient(), query)
+    return apiResponse.success({ orders, count: orders.length }, 'Orders for review retrieved')
   }
   catch (error) {
-    return handleUtilityError(error, 'Failed to list stale pending orders')
+    return handleUtilityError(error, 'Failed to list orders for review')
   }
 })

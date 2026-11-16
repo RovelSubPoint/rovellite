@@ -1,4 +1,4 @@
-// Admin handling of stale PENDING_FULFILLMENT orders
+// Admin review of stale / held orders
 // (server/utils/fulfillment/admin-refund.ts) against a fake requery adapter.
 // Run: pnpm test
 import type { VendorAdapter, VendResult } from '#server/utils/fulfillment/types'
@@ -13,6 +13,7 @@ interface Order {
   amount: number
   target_identifier: string
   status: string
+  financial_status: string
   created_at: string
   updated_at: string
   error_message: string | null
@@ -71,12 +72,13 @@ const supabase = {
       return { data: null, error: { message: 'boom' } }
     const order = orders.find(o => o.id === args.p_order_id)!
     order.status = 'FAILED'
+    order.financial_status = 'REFUNDED'
     order.error_message = args.p_error_message
     return { data: { success: true }, error: null }
   },
 } as any
 
-const { adminRefundOrder, listStalePendingOrders } = await import('#server/utils/fulfillment/admin-refund')
+const { adminRefundOrder, listReviewOrders } = await import('#server/utils/fulfillment/admin-refund')
 
 function requeryReturning(result: VendResult | Error) {
   const adapter: VendorAdapter & { requeried: number, vendCalls: number } = {
@@ -107,6 +109,7 @@ function order(id: string, extra: Partial<Order> = {}): Order {
     amount: 100,
     target_identifier: '08031234567',
     status: 'PENDING_FULFILLMENT',
+    financial_status: 'DEBITED',
     created_at: HOURS_AGO(3),
     updated_at: HOURS_AGO(2),
     error_message: 'Vendor outcome unknown; awaiting reconciliation',
@@ -127,111 +130,129 @@ beforeEach(() => {
   console.error = () => {}
 })
 
-describe('listStalePendingOrders', () => {
-  it('lists only PENDING orders older than the minimum age, with dispatch flag and last vendor answer', async () => {
+describe('listReviewOrders', () => {
+  it('lists stale PENDING orders and every order held for review, oldest first, with dispatch flag and last vendor answer', async () => {
     orders = [
       order('stale'),
-      order('held', { vendor_request: null, vendor_response: null }),
+      order('held', { vendor_request: null, vendor_response: null, created_at: HOURS_AGO(4) }),
       order('fresh', { created_at: HOURS_AGO(0.25) }),
       order('done', { status: 'COMPLETED' }),
+      order('failed-review', { status: 'FAILED', financial_status: 'REVIEW_REQUIRED', created_at: HOURS_AGO(5) }),
+      order('fresh-review', { financial_status: 'REVIEW_REQUIRED', created_at: HOURS_AGO(0.25) }),
+      order('refunded', { status: 'FAILED', financial_status: 'REFUNDED' }),
     ]
-    const list = await listStalePendingOrders(supabase)
-    assert.deepEqual(list.map(o => o.orderId).sort(), ['held', 'stale'])
+    const list = await listReviewOrders(supabase)
+    assert.deepEqual(list.map(o => o.orderId), ['failed-review', 'held', 'stale', 'fresh-review'])
     const stale = list.find(o => o.orderId === 'stale')!
     assert.equal(stale.dispatched, true)
     assert.equal(stale.lastVendorResponse?.responseCode, '25')
     assert.equal(stale.planName, 'MTN VTU')
+    assert.equal(stale.paymentReference, 'ref_stale')
+    assert.equal(stale.financialStatus, 'DEBITED')
     assert.equal('vendor_request' in stale, false) // contact details never returned
     assert.equal(list.find(o => o.orderId === 'held')!.dispatched, false)
+    assert.deepEqual([list[0]!.status, list[0]!.financialStatus], ['FAILED', 'REVIEW_REQUIRED'])
   })
 
   it('olderThanMinutes below the minimum age is raised to it', async () => {
     orders = [order('fresh', { created_at: HOURS_AGO(0.5) })]
-    assert.equal((await listStalePendingOrders(supabase, { olderThanMinutes: 1 })).length, 0)
+    assert.equal((await listReviewOrders(supabase, { olderThanMinutes: 1 })).length, 0)
   })
 })
 
-describe('adminRefundOrder', () => {
-  it('unknown order → 404; not pending → 409; younger than the minimum age → 409', async () => {
-    orders = [order('done', { status: 'COMPLETED' }), order('fresh', { created_at: HOURS_AGO(0.25) })]
-    const adapters = { CORALPAY: requeryReturning(result('PENDING', { noVendorRecord: true })) }
+describe('adminRefundOrder (reversal policy: only NOT_DISPATCHED refunds)', () => {
+  it('unknown order → 404; completed / refunded → 409; younger than the minimum age → 409', async () => {
+    orders = [
+      order('done', { status: 'COMPLETED' }),
+      order('refunded', { status: 'FAILED', financial_status: 'REFUNDED' }),
+      order('fresh', { created_at: HOURS_AGO(0.25) }),
+    ]
+    const adapters = { CORALPAY: requeryReturning(result('FAILED')) }
     await assert.rejects(adminRefundOrder(supabase, 'missing', ADMIN, adapters), { statusCode: 404 })
     await assert.rejects(adminRefundOrder(supabase, 'done', ADMIN, adapters), { statusCode: 409 })
+    await assert.rejects(adminRefundOrder(supabase, 'refunded', ADMIN, adapters), { statusCode: 409, message: /already been refunded/ })
     await assert.rejects(adminRefundOrder(supabase, 'fresh', ADMIN, adapters), { statusCode: 409 })
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('dispatched + vendor 25: first call → NEEDS_CONFIRMATION with evidence, no refund', async () => {
+  it('dispatched + vendor 25 → REVERSAL_POLICY_UNCONFIRMED with evidence; held for review; no refund', async () => {
     orders = [order('o1')]
-    const adapter = requeryReturning(result('PENDING', { noVendorRecord: true, reason: 'CoralPay has no record of this transaction (25)' }))
+    const adapter = requeryReturning(result('REVIEW_REQUIRED', { reason: 'CoralPay has no record of this transaction (25)' }))
     const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: adapter })
-    assert.equal(r.outcome, 'NEEDS_CONFIRMATION')
+    assert.equal(r.outcome, 'NOT_REFUNDED')
+    assert.equal((r as any).code, 'REVERSAL_POLICY_UNCONFIRMED')
     assert.equal((r as any).evidence.previousVendorResponse.responseCode, '25')
-    assert.match((r as any).evidence.requery, /\(25\)/)
+    assert.deepEqual((r as any).evidence.requery, { status: 'REVIEW_REQUIRED', reason: 'CoralPay has no record of this transaction (25)' })
+    assert.equal((r as any).financialStatus, 'REVIEW_REQUIRED')
     assert.equal(rpcCalls.length, 0)
     assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
-  })
-
-  it('dispatched + vendor 25 + confirmNoVendorRecord → requeried again, refunded once, reason and admin recorded', async () => {
-    orders = [order('o1')]
-    const adapter = requeryReturning(result('PENDING', { noVendorRecord: true }))
-    const r = await adminRefundOrder(supabase, 'o1', { ...ADMIN, confirmNoVendorRecord: true }, { CORALPAY: adapter })
-    assert.deepEqual(r, { outcome: 'REFUNDED', orderId: 'o1', amount: 100, basis: 'NO_VENDOR_RECORD_CONFIRMED' })
-    assert.equal(adapter.requeried, 1)
+    assert.equal(orders[0]!.financial_status, 'REVIEW_REQUIRED')
     assert.equal(adapter.vendCalls, 0)
-    assert.equal(rpcCalls.length, 1)
-    assert.match(rpcCalls[0]!.args.p_error_message, /Admin refund by admin-1 \[NO_VENDOR_RECORD_CONFIRMED\]: Never reached CoralPay/)
   })
 
-  it('confirmNoVendorRecord never overrides a pending (09) requery', async () => {
+  it('confirmNoVendorRecord is gone: passing it changes nothing (25 stays unrefundable)', async () => {
     orders = [order('o1')]
-    const r = await adminRefundOrder(supabase, 'o1', { ...ADMIN, confirmNoVendorRecord: true }, { CORALPAY: requeryReturning(result('PENDING')) })
-    assert.equal(r.outcome, 'NOT_REFUNDED')
+    const r = await adminRefundOrder(supabase, 'o1', { ...ADMIN, confirmNoVendorRecord: true } as any, { CORALPAY: requeryReturning(result('REVIEW_REQUIRED')) })
+    assert.equal((r as any).code, 'REVERSAL_POLICY_UNCONFIRMED')
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('dispatched + vendor confirms delivery → COMPLETED, never refunded', async () => {
+  it('dispatched + vendor failed (06) → REVERSAL_POLICY_UNCONFIRMED; order FAILED + REVIEW_REQUIRED; no refund', async () => {
+    orders = [order('o1')]
+    const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('FAILED', { reason: 'Vend failed' })) })
+    assert.equal((r as any).code, 'REVERSAL_POLICY_UNCONFIRMED')
+    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REVIEW_REQUIRED'])
+    assert.equal(rpcCalls.length, 0)
+  })
+
+  it('order already FAILED + REVIEW_REQUIRED → denied from the stored outcome, no requery', async () => {
+    orders = [order('o1', { status: 'FAILED', financial_status: 'REVIEW_REQUIRED', created_at: HOURS_AGO(0.25) })]
+    const adapter = requeryReturning(result('SUCCESS'))
+    const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: adapter })
+    assert.equal((r as any).code, 'REVERSAL_POLICY_UNCONFIRMED')
+    assert.equal((r as any).evidence.requery, null)
+    assert.equal(adapter.requeried, 0)
+    assert.equal(rpcCalls.length, 0)
+  })
+
+  it('dispatched + vendor confirms delivery → COMPLETED, VENDOR_CONFIRMED_DELIVERY, never refunded', async () => {
     orders = [order('o1')]
     const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('SUCCESS', { vendorTxId: 'tx-9' })) })
-    assert.equal(r.outcome, 'COMPLETED')
+    assert.equal((r as any).code, 'VENDOR_CONFIRMED_DELIVERY')
     assert.equal(orders[0]!.status, 'COMPLETED')
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('dispatched + vendor definitely failed (06) → refunded', async () => {
+  it('dispatched + vendor still pending (09/68) → REFUND_NOT_SAFE, stays pending', async () => {
     orders = [order('o1')]
-    const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('FAILED', { reason: 'Vend failed' })) })
-    assert.equal(r.outcome, 'REFUNDED')
-    assert.equal((r as any).basis, 'VENDOR_FAILED')
-  })
-
-  it('dispatched + vendor still pending (09/68) → NOT refunded', async () => {
-    orders = [order('o1')]
-    const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('PENDING', { reason: 'Vend not settled yet' })) })
-    assert.equal(r.outcome, 'NOT_REFUNDED')
-    assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
+    const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('PENDING', { reason: 'Vend in progress (09)' })) })
+    assert.equal((r as any).code, 'REFUND_NOT_SAFE')
+    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['PENDING_FULFILLMENT', 'DEBITED'])
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('requery throws or provider has no adapter → NOT refunded', async () => {
+  it('requery throws (timeout) or provider has no adapter → REFUND_NOT_SAFE', async () => {
     orders = [order('o1'), order('o2', { provider: 'SOCHITEL' })]
-    assert.equal((await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(new Error('timeout')) })).outcome, 'NOT_REFUNDED')
-    assert.equal((await adminRefundOrder(supabase, 'o2', ADMIN, { CORALPAY: requeryReturning(result('SUCCESS')) })).outcome, 'NOT_REFUNDED')
+    assert.equal(((await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(new Error('timeout')) })) as any).code, 'REFUND_NOT_SAFE')
+    assert.equal(((await adminRefundOrder(supabase, 'o2', ADMIN, { CORALPAY: requeryReturning(result('SUCCESS')) })) as any).code, 'REFUND_NOT_SAFE')
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('never dispatched (e.g. held for amount mismatch) → refunded without a requery', async () => {
+  it('never dispatched (e.g. held for amount mismatch) → refunded without a requery, admin and reason recorded', async () => {
     orders = [order('held', { vendor_request: null })]
     const adapter = requeryReturning(result('PENDING'))
     const r = await adminRefundOrder(supabase, 'held', ADMIN, { CORALPAY: adapter })
-    assert.equal((r as any).basis, 'NOT_DISPATCHED')
+    assert.deepEqual(r, { outcome: 'REFUNDED', orderId: 'held', amount: 100, basis: 'NOT_DISPATCHED' })
     assert.equal(adapter.requeried, 0)
+    assert.equal(rpcCalls.length, 1)
+    assert.equal(rpcCalls[0]!.args.p_amount, 100)
+    assert.match(rpcCalls[0]!.args.p_error_message, /Admin refund by admin-1 \[NOT_DISPATCHED\]: Never reached CoralPay/)
   })
 
   it('refund RPC fails → 500, order left pending', async () => {
-    orders = [order('o1')]
+    orders = [order('held', { vendor_request: null })]
     rpcFails = true
-    await assert.rejects(adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('FAILED', { reason: 'Vend failed' })) }), { statusCode: 500 })
+    await assert.rejects(adminRefundOrder(supabase, 'held', ADMIN, { CORALPAY: requeryReturning(result('PENDING')) }), { statusCode: 500 })
     assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
   })
 })

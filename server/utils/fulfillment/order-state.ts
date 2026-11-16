@@ -1,8 +1,10 @@
-// Order state transitions shared by fulfillment (tasks/fulfill.ts) and
-// reconciliation (fulfillment/reconcile.ts). The only place a VendResult
-// becomes an order status or a refund.
+// Order state transitions shared by fulfillment (tasks/fulfill.ts),
+// reconciliation (fulfillment/reconcile.ts) and the admin refund. The only place
+// a VendResult becomes an order status; whether it may become a refund is
+// decided by reversal-policy.ts.
 import type { Json } from '~~/types/supabase-schema'
 import type { Supabase, VendHooks, VendorInteraction, VendResult } from './types'
+import { decideReversal } from './reversal-policy'
 
 export const PENDING_RECONCILIATION_MESSAGE = 'Vendor outcome unknown; awaiting reconciliation'
 
@@ -41,10 +43,34 @@ export async function flagForReconciliation(supabase: Supabase, orderId: string)
 }
 
 /**
- * Refunds the user atomically via Supabase RPC on fulfillment failure.
- * Marks order FAILED and logs a CREDIT transaction. The RPC refuses an order
- * that is no longer PENDING_FULFILLMENT, so a refund can never happen twice.
- * Never throws; returns whether the refund was applied.
+ * Holds a dispatched order for manual review without moving money: a vendor
+ * failure (FAILED → status FAILED) or an unresolved outcome (REVIEW_REQUIRED →
+ * stays PENDING_FULFILLMENT, skipped by reconciliation). financial_status
+ * REVIEW_REQUIRED either way; the vendor evidence stays in vendor_response.
+ * Conditional on PENDING_FULFILLMENT so a settled order is never flipped.
+ */
+async function markForReview(supabase: Supabase, orderId: string, result: VendResult, reason: string): Promise<void> {
+  const { error } = await supabase
+    .from('orders')
+    .update({
+      ...(result.status === 'FAILED' ? { status: 'FAILED' as const } : {}),
+      financial_status: 'REVIEW_REQUIRED',
+      error_message: reason,
+      updated_at: new Date().toISOString(),
+    })
+    .eq('id', orderId)
+    .eq('status', 'PENDING_FULFILLMENT')
+  if (error) {
+    console.error('[fulfillment] Failed to mark order for review:', { orderId, error: error.message })
+  }
+}
+
+/**
+ * Refunds the user atomically via the reverse_subscription_debit RPC: order
+ * FAILED + REFUNDED and a CREDIT transaction (refund_<orderId>, UNIQUE). The RPC
+ * locks the order, refuses one already refunded or settled, and requires
+ * `amount` to equal the order amount, so a refund can never happen twice.
+ * Call only after decideReversal() allowed it. Never throws; returns whether it applied.
  */
 export async function rollbackOrder(
   supabase: Supabase,
@@ -116,10 +142,11 @@ export function orderVendHooks(supabase: Supabase, orderId: string): VendHooks {
 }
 
 /**
- * Applies a settled-or-not vend result to its order:
+ * Applies a vend result to its order:
  * SUCCESS → COMPLETED (a failed write is flagged, never refunded: value was delivered);
- * PENDING → flagged for reconciliation (NEVER auto-reversed);
- * FAILED  → refunded.
+ * PENDING → flagged for reconciliation (NEVER reversed);
+ * FAILED / REVIEW_REQUIRED → refunded only if reversal-policy allows it;
+ *   otherwise held for review (FAILED / PENDING_FULFILLMENT + REVIEW_REQUIRED).
  */
 export async function applyVendResult(
   supabase: Supabase,
@@ -144,7 +171,14 @@ export async function applyVendResult(
     return
   }
 
-  const reason = result.reason || 'Vendor rejected the transaction'
-  console.error('[fulfillment] Vendor rejected order:', { orderId, error: reason })
-  await rollbackOrder(supabase, orderId, userId, amount, reason)
+  const reason = result.reason || (result.status === 'FAILED' ? 'Vendor rejected the transaction' : 'Vendor outcome unresolved')
+  const decision = decideReversal({ dispatched: true, outcome: result.status })
+  if (decision.allowed) {
+    console.error('[fulfillment] Vendor rejected order; refunding:', { orderId, basis: decision.basis, error: reason })
+    await rollbackOrder(supabase, orderId, userId, amount, `[${decision.basis}] ${reason}`)
+    return
+  }
+
+  console.warn('[fulfillment] Order held for review; no refund:', { orderId, vendStatus: result.status, policy: decision.code, reason })
+  await markForReview(supabase, orderId, result, `Review required (${decision.code}): ${reason}`)
 }

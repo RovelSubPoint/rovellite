@@ -21,7 +21,7 @@ const realSetTimeout = globalThis.setTimeout
 g.setTimeout = (fn: () => void, ms?: number) => realSetTimeout(fn, (ms ?? 0) >= 10_000 ? 0 : ms)
 
 // ── In-memory Supabase fake ────────────────────────────────────────────────
-interface Order { id: string, user_id: string, plan_id: string, idempotency_key: string, target_identifier: string, amount: number, status: string, error_message: string | null, created_at: string, vendor_request?: unknown, vendor_response?: any }
+interface Order { id: string, user_id: string, plan_id: string, idempotency_key: string, target_identifier: string, amount: number, status: string, financial_status: string, error_message: string | null, created_at: string, vendor_request?: unknown, vendor_response?: any }
 interface Db {
   wallets: Map<string, number>
   plans: Map<string, { id: string, name: string, price: number, is_active: boolean, metadata: unknown, service_provider: string, billers?: { category: string, slug: string } }>
@@ -70,7 +70,7 @@ function debitOne(userId: string, planId: string, key: string, target: string, p
   if (balance < amount)
     throw new Error('Insufficient balance')
   db.wallets.set(userId, balance - amount)
-  const order: Order = { id: `order-${++seq}`, user_id: userId, plan_id: planId, idempotency_key: key, target_identifier: target, amount, status: 'PENDING_FULFILLMENT', error_message: null, created_at: new Date().toISOString() }
+  const order: Order = { id: `order-${++seq}`, user_id: userId, plan_id: planId, idempotency_key: key, target_identifier: target, amount, status: 'PENDING_FULFILLMENT', financial_status: 'DEBITED', error_message: null, created_at: new Date().toISOString() }
   db.orders.push(order)
   db.transactions.push({ user_id: userId, type: 'DEBIT', amount, reference: order.id })
   return { order_id: order.id, status: order.status, amount, already_processed: false, service_provider: plan.service_provider, plan_name: plan.name, idempotency_key: key, target }
@@ -158,8 +158,16 @@ const fakeSupabase = {
       if (name === 'process_cart_checkout')
         return { data: { orders: args.p_items.map((i: any) => debitOne(args.p_user_id, i.plan_id, i.idempotency_key, i.target, i.amount)) }, error: null }
       if (name === 'reverse_subscription_debit') {
+        // Mirrors the RPC's guards: not refunded twice, refundable state, amount = order amount
         const order = db.orders.find(o => o.id === args.p_order_id)!
+        if (order.financial_status === 'REFUNDED')
+          throw new Error('Order has already been refunded')
+        if (!(order.status === 'PENDING_FULFILLMENT' || (order.status === 'FAILED' && order.financial_status === 'REVIEW_REQUIRED')))
+          throw new Error(`Order has already been processed (status: ${order.status})`)
+        if (args.p_amount !== order.amount)
+          throw new Error('Refund amount does not match order amount')
         order.status = 'FAILED'
+        order.financial_status = 'REFUNDED'
         db.wallets.set(args.p_user_id, (db.wallets.get(args.p_user_id) ?? 0) + args.p_amount)
         db.transactions.push({ user_id: args.p_user_id, type: 'CREDIT', amount: args.p_amount, reference: order.id })
         return { data: { success: true }, error: null }
@@ -380,13 +388,14 @@ for (const path of ['/api/checkout', '/api/checkout/subscribe']) {
       assert.equal(db.transactions.filter(t => t.type === 'CREDIT').length, 0)
     })
 
-    it('explicit vendor failure (06) → FAILED and refunded exactly once', async () => {
-      vendor.pay.push({ error: true, status: 'failed', message: 'failed', responseCode: '06', responseData: {} })
+    it('explicit vendor failure (06 + FAILED) → FAILED, held for review, NOT refunded (reversal policy)', async () => {
+      vendor.pay.push({ error: true, status: 'failed', message: 'failed', responseCode: '06', responseData: { statusCode: '06', vendStatus: 'FAILED' } })
       const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
       const order = await settled(r.json.data.orderId)
       assert.equal(order.status, 'FAILED')
-      assert.equal(balance(), 10_000)
-      assert.deepEqual(db.transactions.filter(t => t.type === 'CREDIT').map(t => t.amount), [3500])
+      assert.equal(order.financial_status, 'REVIEW_REQUIRED')
+      assert.equal(balance(), 6500)
+      assert.equal(db.transactions.filter(t => t.type === 'CREDIT').length, 0)
     })
 
     it('inactive plan → 400 before any debit', async () => {
@@ -566,10 +575,11 @@ describe('staging incident follow-ups', () => {
 
   it('vendor_response is recorded for a pending code then failure', async () => {
     vendor.pay.push({ error: false, status: 'pending', message: 'pending', responseCode: '09', responseData: {} })
-    vendor.lookup.push({ error: true, status: 'failed', message: 'failed', responseCode: '06', responseData: {} })
+    vendor.lookup.push({ error: true, status: 'failed', message: 'failed', responseCode: '06', responseData: { statusCode: '06', vendStatus: 'FAILED' } })
     const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
     const order = await settled(r.json.data.orderId)
     assert.equal(order.status, 'FAILED')
+    assert.equal(order.financial_status, 'REVIEW_REQUIRED')
     assert.equal(order.vendor_response.responseCode, '06')
     assert.equal(order.vendor_response.stage, 'payment-lookup')
   })

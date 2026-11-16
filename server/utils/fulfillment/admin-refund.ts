@@ -1,21 +1,22 @@
-// Admin handling of orders stuck PENDING_FULFILLMENT that reconciliation can't
-// settle — typically CoralPay answering 25 ("Not found"). The doc says never
-// reverse on 25, and the code alone doesn't prove the vend never landed, so a
-// refund on 25 takes two explicit admin steps; every refund is gated by a final
-// vendor requery.
+// Admin review of orders reconciliation can't settle: stale PENDING_FULFILLMENT
+// orders and orders held for review (financial_status REVIEW_REQUIRED, e.g.
+// CoralPay 06 / 25 / 96). Every refund decision is reversal-policy.ts's: under
+// the current policy only an order that never reached the vendor is refunded.
 import type { Json } from '~~/types/supabase-schema'
+import type { RefundBasis, ReversalDeniedCode } from './reversal-policy'
 import type { Supabase, VendorAdapter } from './types'
 import { createError } from 'h3'
 import { applyVendResult, orderVendHooks, rollbackOrder } from './order-state'
 import { coralPayReference, VENDOR_ADAPTERS } from './providers'
+import { decideReversal } from './reversal-policy'
 
 /**
- * An order must be pending at least this long before it is listed or can be
+ * A pending order must be at least this old before it is listed or can be
  * refunded: well beyond in-request fulfillment and a reconcile run.
  */
 export const STALE_PENDING_MIN_AGE_MINUTES = 60
 
-const ORDER_COLUMNS = 'id, user_id, amount, target_identifier, status, created_at, updated_at, error_message, vendor_request, vendor_response, subscription_plans(name, service_provider)'
+const ORDER_COLUMNS = 'id, user_id, amount, target_identifier, status, financial_status, created_at, updated_at, error_message, vendor_request, vendor_response, subscription_plans(name, service_provider)'
 
 /** Reads a string field from stored vendor JSON without casting to `any`. */
 function field(json: Json | null, key: string): string | null {
@@ -50,7 +51,7 @@ function cutoffIso(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString()
 }
 
-export interface StalePendingOrder {
+export interface ReviewOrder {
   orderId: string
   userId: string
   amount: number
@@ -59,76 +60,101 @@ export interface StalePendingOrder {
   serviceProvider: string | null
   /** The reference the order is vended and looked up under (null for an unknown provider) */
   paymentReference: string | null
+  status: string
+  financialStatus: string
   createdAt: string
   updatedAt: string
   errorMessage: string | null
-  /** false → never sent to the vendor (e.g. held for an amount mismatch): refund needs no requery */
+  /** false → never sent to the vendor (e.g. held for an amount mismatch): refundable without a requery */
   dispatched: boolean
   lastVendorResponse: VendorResponseSummary | null
 }
 
-/** Orders still PENDING_FULFILLMENT and older than `olderThanMinutes`, oldest first. */
-export async function listStalePendingOrders(
+/**
+ * Orders needing an admin, oldest first: PENDING_FULFILLMENT older than
+ * `olderThanMinutes` (min STALE_PENDING_MIN_AGE_MINUTES), plus every order held
+ * for review (financial_status REVIEW_REQUIRED, including FAILED ones).
+ */
+export async function listReviewOrders(
   supabase: Supabase,
   { olderThanMinutes = STALE_PENDING_MIN_AGE_MINUTES, limit = 50 }: { olderThanMinutes?: number, limit?: number } = {},
-): Promise<StalePendingOrder[]> {
-  const { data, error } = await supabase
-    .from('orders')
-    .select(ORDER_COLUMNS)
-    .eq('status', 'PENDING_FULFILLMENT')
-    .lt('created_at', cutoffIso(Math.max(olderThanMinutes, STALE_PENDING_MIN_AGE_MINUTES)))
-    .order('created_at', { ascending: true })
-    .limit(limit)
+): Promise<ReviewOrder[]> {
+  const [stale, review] = await Promise.all([
+    supabase
+      .from('orders')
+      .select(ORDER_COLUMNS)
+      .eq('status', 'PENDING_FULFILLMENT')
+      .lt('created_at', cutoffIso(Math.max(olderThanMinutes, STALE_PENDING_MIN_AGE_MINUTES)))
+      .order('created_at', { ascending: true })
+      .limit(limit),
+    supabase
+      .from('orders')
+      .select(ORDER_COLUMNS)
+      .eq('financial_status', 'REVIEW_REQUIRED')
+      .order('created_at', { ascending: true })
+      .limit(limit),
+  ])
 
+  const error = stale.error ?? review.error
   if (error) {
-    throw createError({ statusCode: 500, message: `Failed to load stale pending orders: ${error.message}` })
+    throw createError({ statusCode: 500, message: `Failed to load orders for review: ${error.message}` })
   }
 
-  return (data ?? []).map(order => ({
-    orderId: order.id,
-    userId: order.user_id,
-    amount: Number(order.amount),
-    targetIdentifier: order.target_identifier,
-    planName: order.subscription_plans?.name ?? null,
-    serviceProvider: order.subscription_plans?.service_provider ?? null,
-    paymentReference: order.subscription_plans?.service_provider === 'CORALPAY' ? coralPayReference(order.id) : null,
-    createdAt: order.created_at,
-    updatedAt: order.updated_at,
-    errorMessage: order.error_message,
-    dispatched: order.vendor_request !== null,
-    lastVendorResponse: summarizeVendorResponse(order.vendor_response),
-  }))
+  const byId = new Map([...(stale.data ?? []), ...(review.data ?? [])].map(order => [order.id, order]))
+  return [...byId.values()]
+    .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    .slice(0, limit)
+    .map(order => ({
+      orderId: order.id,
+      userId: order.user_id,
+      amount: Number(order.amount),
+      targetIdentifier: order.target_identifier,
+      planName: order.subscription_plans?.name ?? null,
+      serviceProvider: order.subscription_plans?.service_provider ?? null,
+      paymentReference: order.subscription_plans?.service_provider === 'CORALPAY' ? coralPayReference(order.id) : null,
+      status: order.status,
+      financialStatus: order.financial_status,
+      createdAt: order.created_at,
+      updatedAt: order.updated_at,
+      errorMessage: order.error_message,
+      dispatched: order.vendor_request !== null,
+      lastVendorResponse: summarizeVendorResponse(order.vendor_response),
+    }))
 }
 
-export type RefundBasis = 'NOT_DISPATCHED' | 'VENDOR_FAILED' | 'NO_VENDOR_RECORD_CONFIRMED'
+export interface RefundEvidence {
+  previousVendorResponse: VendorResponseSummary | null
+  /** The final requery's result, when one was made */
+  requery: { status: string, reason: string | null } | null
+}
 
 export type AdminRefundResult
   = | { outcome: 'REFUNDED', orderId: string, amount: number, basis: RefundBasis }
-    | { outcome: 'COMPLETED', orderId: string }
-    | { outcome: 'NOT_REFUNDED', orderId: string, reason: string }
     | {
-      outcome: 'NEEDS_CONFIRMATION'
+      outcome: 'NOT_REFUNDED'
       orderId: string
-      /** Shown to the admin before they confirm a refund on 25 */
-      evidence: { previousVendorResponse: VendorResponseSummary | null, requery: string }
+      code: ReversalDeniedCode
+      reason: string
+      status: string
+      financialStatus: string
+      evidence: RefundEvidence
     }
 
 /**
- * Refunds a stale pending order on an admin's decision:
- * - never dispatched                         → refund (nothing reached the vendor)
- * - dispatched → final requery, then:
- *     SUCCESS                                → order COMPLETED, NOT refunded (value was delivered)
- *     FAILED (06 / FAILED)                   → refund
- *     25 ("Not found")                       → NEEDS_CONFIRMATION with the evidence; refunded only
- *                                              when the admin repeats with confirmNoVendorRecord
- *                                              (the requery is redone, and must still say 25)
- *     still pending, or requery failed       → NOT refunded (it may still settle)
- * 404 unknown order; 409 not pending or younger than STALE_PENDING_MIN_AGE_MINUTES.
+ * Refunds an order on an admin's request, if reversal-policy allows it:
+ * - already REFUNDED / COMPLETED, or pending < 60 min → 409
+ * - never dispatched                → refund (NOT_DISPATCHED)
+ * - FAILED, held for review         → policy decides from the stored outcome (no requery)
+ * - dispatched, PENDING_FULFILLMENT → one final requery (never a vend), recorded
+ *                                     on the order, then the policy decides
+ * Under the current policy every vendor outcome is denied: SUCCESS →
+ * VENDOR_CONFIRMED_DELIVERY (order COMPLETED), PENDING / requery failure →
+ * REFUND_NOT_SAFE, 06 / 25 / 96 / unknown → REVERSAL_POLICY_UNCONFIRMED. No override.
  */
 export async function adminRefundOrder(
   supabase: Supabase,
   orderId: string,
-  { adminUid, reason, confirmNoVendorRecord = false }: { adminUid: string, reason: string, confirmNoVendorRecord?: boolean },
+  { adminUid, reason }: { adminUid: string, reason: string },
   adapters: Readonly<Record<string, VendorAdapter>> = VENDOR_ADAPTERS,
 ): Promise<AdminRefundResult> {
   const { data: order, error } = await supabase
@@ -143,14 +169,22 @@ export async function adminRefundOrder(
   if (!order) {
     throw createError({ statusCode: 404, message: 'Order not found' })
   }
-  if (order.status !== 'PENDING_FULFILLMENT') {
-    throw createError({ statusCode: 409, message: `Order is already ${order.status}; nothing to refund` })
+  if (order.financial_status === 'REFUNDED') {
+    throw createError({ statusCode: 409, message: 'Order has already been refunded' })
   }
-  if (order.created_at > cutoffIso(STALE_PENDING_MIN_AGE_MINUTES)) {
+  if (order.status === 'COMPLETED') {
+    throw createError({ statusCode: 409, message: 'Order is already COMPLETED; nothing to refund' })
+  }
+  const heldFailure = order.status === 'FAILED' && order.financial_status === 'REVIEW_REQUIRED'
+  if (order.status !== 'PENDING_FULFILLMENT' && !heldFailure) {
+    throw createError({ statusCode: 409, message: `Order is ${order.status}; nothing to refund` })
+  }
+  if (order.status === 'PENDING_FULFILLMENT' && order.created_at > cutoffIso(STALE_PENDING_MIN_AGE_MINUTES)) {
     throw createError({ statusCode: 409, message: `Order is younger than ${STALE_PENDING_MIN_AGE_MINUTES} minutes; let fulfillment and reconciliation finish first` })
   }
 
   const amount = Number(order.amount)
+  const previousVendorResponse = summarizeVendorResponse(order.vendor_response)
   const refund = async (basis: RefundBasis): Promise<AdminRefundResult> => {
     const refunded = await rollbackOrder(supabase, order.id, order.user_id, amount, `Admin refund by ${adminUid} [${basis}]: ${reason}`)
     if (!refunded) {
@@ -158,15 +192,26 @@ export async function adminRefundOrder(
     }
     return { outcome: 'REFUNDED', orderId: order.id, amount, basis }
   }
+  const denied = (code: ReversalDeniedCode, why: string, state: { status: string, financialStatus: string }, requery: RefundEvidence['requery']): AdminRefundResult =>
+    ({ outcome: 'NOT_REFUNDED', orderId: order.id, code, reason: why, ...state, evidence: { previousVendorResponse, requery } })
 
   if (order.vendor_request === null) {
-    return refund('NOT_DISPATCHED')
+    const decision = decideReversal({ dispatched: false })
+    if (decision.allowed)
+      return refund(decision.basis)
+  }
+
+  if (heldFailure) {
+    const decision = decideReversal({ dispatched: true, outcome: 'FAILED' })
+    return decision.allowed
+      ? refund(decision.basis)
+      : denied(decision.code, decision.reason, { status: order.status, financialStatus: order.financial_status }, null)
   }
 
   const provider = order.subscription_plans?.service_provider
   const adapter = provider ? adapters[provider] : undefined
   if (!adapter) {
-    return { outcome: 'NOT_REFUNDED', orderId: order.id, reason: `No vendor adapter for provider ${provider ?? '(none)'}` }
+    return denied('REFUND_NOT_SAFE', `No vendor adapter for provider ${provider ?? '(none)'}`, { status: order.status, financialStatus: order.financial_status }, null)
   }
 
   let result
@@ -174,27 +219,21 @@ export async function adminRefundOrder(
     result = await adapter.requery({ orderId: order.id }, orderVendHooks(supabase, order.id))
   }
   catch (requeryError) {
-    return { outcome: 'NOT_REFUNDED', orderId: order.id, reason: `Could not confirm with the vendor: ${requeryError instanceof Error ? requeryError.message : String(requeryError)}` }
+    const why = `Could not confirm with the vendor: ${requeryError instanceof Error ? requeryError.message : String(requeryError)}`
+    return denied('REFUND_NOT_SAFE', why, { status: order.status, financialStatus: order.financial_status }, null)
   }
 
-  if (result.status === 'SUCCESS') {
-    await applyVendResult(supabase, { orderId: order.id, userId: order.user_id, amount }, result)
-    return { outcome: 'COMPLETED', orderId: order.id }
-  }
-  if (result.status === 'FAILED') {
-    return refund('VENDOR_FAILED')
-  }
-  if (result.noVendorRecord) {
-    if (confirmNoVendorRecord)
-      return refund('NO_VENDOR_RECORD_CONFIRMED')
-    return {
-      outcome: 'NEEDS_CONFIRMATION',
-      orderId: order.id,
-      evidence: {
-        previousVendorResponse: summarizeVendorResponse(order.vendor_response),
-        requery: result.reason ?? 'Vendor has no record of this transaction',
-      },
-    }
-  }
-  return { outcome: 'NOT_REFUNDED', orderId: order.id, reason: `Vendor outcome still pending (${result.reason ?? 'unsettled'}); it may still settle` }
+  const requery = { status: result.status, reason: result.reason ?? null }
+  const decision = decideReversal({ dispatched: true, outcome: result.status })
+  if (decision.allowed)
+    return refund(decision.basis)
+
+  // Record what the vendor said (COMPLETED / held for review / reconciliation flag); never a refund here
+  await applyVendResult(supabase, { orderId: order.id, userId: order.user_id, amount }, result)
+  const state = result.status === 'SUCCESS'
+    ? { status: 'COMPLETED', financialStatus: 'DEBITED' }
+    : result.status === 'FAILED'
+      ? { status: 'FAILED', financialStatus: 'REVIEW_REQUIRED' }
+      : { status: 'PENDING_FULFILLMENT', financialStatus: result.status === 'REVIEW_REQUIRED' ? 'REVIEW_REQUIRED' : order.financial_status }
+  return denied(decision.code, decision.reason, state, requery)
 }
