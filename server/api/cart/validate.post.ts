@@ -2,7 +2,7 @@ import type { PlanMetadata } from '#server/utils/plan-helpers'
 import { createError, defineEventHandler, readBody } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { resolveCheckoutAmount } from '#server/utils/checkout-pricing'
 import { handleUtilityError } from '#server/utils/error-handler'
 import {
@@ -87,13 +87,7 @@ async function fetchValidPlan(
 export default defineEventHandler(async (event) => {
   try {
     // Authenticate user via session context or Bearer token
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!userId) {
-      return apiResponse.error('Authentication is required for cart validation', 401)
-    }
+    await requireUserId(event) // authentication only: the plan check needs no uid
 
     const body = await readBody(event)
     const { subscriptionPlanId, targetIdentifier, amount } = cartValidationSchema.parse(body)

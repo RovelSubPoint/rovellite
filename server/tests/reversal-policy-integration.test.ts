@@ -133,13 +133,21 @@ function debitOrder(id: string, extra: Partial<Order> = {}): Order {
   return order
 }
 
+// Session user for the request under test; also backs the fake users table below
+let currentUser: { uid: string, role: string } | null
+
 const supabase = {
   from: (table: string) => {
     const filters: ((o: Order) => boolean)[] = []
     let patch: Record<string, any> | null = null
     let sortKey: keyof Order | null = null
     let max = Infinity
-    const rows = () => (table === 'orders' ? orders : [])
+    // users: the session user's own row, so admin-guard's DB role check sees the same role as the claim
+    const rows = () => table === 'orders'
+      ? orders
+      : table === 'users' && currentUser
+        ? [{ user_id: currentUser.uid, role: currentUser.role, status: 'active' } as unknown as Order]
+        : []
     const view = (o: Order) => ({ ...o, subscription_plans: { name: 'MTN VTU', service_provider: 'CORALPAY' } })
     const query = {
       select: () => query,
@@ -219,7 +227,6 @@ const { requeryCoralPay } = await import('#server/utils/coralpay/vend')
 const { reconcilePendingOrders } = await import('#server/utils/fulfillment/reconcile')
 const { rollbackOrder } = await import('#server/utils/fulfillment/order-state')
 
-let currentUser: { uid: string, role: string } | null
 let logs: string[]
 const app = createApp()
 app.use((event: any) => {

@@ -5,11 +5,13 @@ const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE'])
 // Resolved once at module load — config never changes at runtime
 const { siteUrl } = useRuntimeConfig()
 
+// Production fails closed without it (see below); dev falls back to the Host header
+const allowHostFallback = import.meta.dev
+
 if (!siteUrl) {
-  console.warn(
-    '[csrf] NUXT_SITE_URL is not set — falling back to x-forwarded-host. '
-    + 'Set NUXT_SITE_URL in production to avoid relying on proxy headers.',
-  )
+  console.warn(allowHostFallback
+    ? '[csrf] NUXT_SITE_URL is not set — falling back to x-forwarded-host (dev only).'
+    : '[csrf] NUXT_SITE_URL is not set — cross-origin-checked requests will be refused until it is.')
 }
 
 export default defineEventHandler((event) => {
@@ -31,10 +33,14 @@ export default defineEventHandler((event) => {
   if (!origin)
     return
 
+  // Without NUXT_SITE_URL the expected host would come from proxy headers: refuse in production
+  if (!siteUrl && !allowHostFallback)
+    throw createError({ statusCode: 403, statusMessage: 'CSRF: site URL not configured' })
+
   try {
     // Resolve the expected host inside try so a malformed siteUrl is caught:
     //    - Prefer the explicit siteUrl from runtimeConfig (set via NUXT_SITE_URL)
-    //    - Fall back to x-forwarded-host (Vercel / reverse proxies) then raw Host
+    //    - Dev only: fall back to x-forwarded-host then raw Host
     const expectedHost = siteUrl
       ? new URL(siteUrl).host
       : (getHeader(event, 'x-forwarded-host') ?? getHeader(event, 'host'))

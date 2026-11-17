@@ -7,6 +7,7 @@ import { handleUtilityError } from '~~/server/utils/error-handler'
 import { signupSchema } from '~~/shared/validations/auth'
 import { apiResponse } from '#server/utils/api-response'
 import { generateInviteCode } from '#server/utils/invite-code'
+import { toClientProfile } from '#server/utils/profile'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
 export default defineEventHandler(async (event) => {
@@ -49,7 +50,8 @@ export default defineEventHandler(async (event) => {
     if (rpcError) {
       // Rollback Firebase user creation if DB fails
       await admin.auth().deleteUser(userRecord.uid)
-      return apiResponse.error(rpcError.message, 500)
+      console.error('[signup] sync_profile_with_wallet failed:', rpcError.message)
+      return apiResponse.error('Failed to create your account. Please try again.', 500)
     }
 
     // Trigger Firebase's native verification email via REST API
@@ -82,14 +84,14 @@ export default defineEventHandler(async (event) => {
         })
       }
     }
-    catch {
-      // console.error('[signup] Failed to trigger verification email:', emailError)
+    catch (emailError: any) {
       // Don't fail the whole request if the email sending fails, the user is still created.
-      return apiResponse.error('User created successfully. Please verify your email to login.', 201)
+      console.warn('[signup] Failed to trigger verification email:', emailError?.message)
+      return apiResponse.success({ profile: toClientProfile(profile) }, 'Account created, but the verification email could not be sent. Please contact support to verify your account.')
     }
 
     return apiResponse.success({
-      profile,
+      profile: toClientProfile(profile),
     }, 'Signup successful. Please check your email to verify your account.')
   }
   catch (error: any) {

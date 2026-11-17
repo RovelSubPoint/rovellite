@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { deleteCartItem } from '#server/utils/cart-service'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
@@ -9,16 +9,7 @@ const itemIdParamSchema = z.uuid({ error: 'Invalid cart item ID format' })
 
 export default defineEventHandler(async (event) => {
   try {
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!userId) {
-      throw createError({
-        statusCode: 401,
-        statusMessage: 'Authentication required',
-      })
-    }
+    const userId = await requireUserId(event)
 
     const rawItemId = getRouterParam(event, 'id')
     const itemId = itemIdParamSchema.parse(rawItemId)

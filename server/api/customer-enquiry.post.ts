@@ -1,7 +1,7 @@
 import type { PlanMetadata } from '#server/utils/plan-helpers'
 import { createError, defineEventHandler, readBody } from 'h3'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { customerLookup } from '#server/utils/coralpay-service'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { extractBillerInfo, isVariableAmountPlan, safePrice } from '#server/utils/plan-helpers'
@@ -11,13 +11,7 @@ import { customerEnquiryPayloadSchema } from '#shared/validations/coralpay.schem
 export default defineEventHandler(async (event) => {
   try {
     // Auth Guard — customer enquiry returns user account holder details
-    const authUid
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!authUid) {
-      return apiResponse.error('Authentication is required to perform customer enquiry', 401)
-    }
+    await requireUserId(event) // authentication only: the lookup is not user-scoped
 
     const body = await readBody(event)
     const payload = customerEnquiryPayloadSchema.parse(body)

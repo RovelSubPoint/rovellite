@@ -3,8 +3,9 @@ import { getAuth } from 'firebase-admin/auth'
 import { defineEventHandler } from 'h3'
 import { verifyAuthToken } from '~~/server/utils/auth-verifier'
 import { handleUtilityError } from '~~/server/utils/error-handler'
-import { createAndSetFirebaseSessionCookie } from '~~/server/utils/session'
+import { createAndSetFirebaseSessionCookie, isRecentSignIn } from '~~/server/utils/session'
 import { apiResponse } from '#server/utils/api-response'
+import { CLIENT_PROFILE_COLUMNS, toClientProfile } from '#server/utils/profile'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
 type UserRole = Database['public']['Enums']['user_role']
@@ -13,8 +14,13 @@ export default defineEventHandler(async (event) => {
   try {
     const adminSupabase = createAdminSupabaseClient()
 
-    // Verify Firebase ID Token
-    const { decodedToken, idToken } = await verifyAuthToken(event)
+    // Verify Firebase ID Token, including revocation
+    const { decodedToken, idToken } = await verifyAuthToken(event, true)
+
+    // Only a fresh sign-in may be turned into a session cookie
+    if (!isRecentSignIn(decodedToken.auth_time)) {
+      return apiResponse.error('Your sign-in has expired. Please sign in again.', 401, 'RECENT_SIGN_IN_REQUIRED')
+    }
 
     // Ensure email is verified
     if (!decodedToken.email_verified) {
@@ -24,12 +30,21 @@ export default defineEventHandler(async (event) => {
     // Check if user profile exists
     const { data: profile, error: profileError } = await adminSupabase
       .from('users')
-      .select('*')
+      .select(CLIENT_PROFILE_COLUMNS)
       .eq('user_id', decodedToken.uid)
-      .single()
+      .maybeSingle()
 
-    if (profileError || !profile) {
+    if (profileError) {
+      console.error('[login] Failed to load profile:', profileError.message)
+      return apiResponse.error('Failed to log in', 500)
+    }
+
+    if (!profile) {
       return apiResponse.error('User profile not found. Please sign up first.', 404)
+    }
+
+    if (profile.status !== 'active') {
+      return apiResponse.error('This account has been suspended. Please contact support.', 403, 'ACCOUNT_SUSPENDED')
     }
 
     // Auto-sync verification status for cross-device flows
@@ -48,19 +63,21 @@ export default defineEventHandler(async (event) => {
     // Sync Supabase Role to Firebase Custom Claims
     const currentClaimRole = decodedToken.role as UserRole | undefined
     const actualDbRole: UserRole = profile.role
-    let claimsUpdated: boolean = false
+    const claimsUpdated = currentClaimRole !== actualDbRole
 
-    if (currentClaimRole !== actualDbRole) {
-      // Inject the database role into the Firebase JWT
+    if (claimsUpdated) {
+      // Inject the database role into the Firebase JWT. The ID token in hand still
+      // carries the old role, so no session cookie is minted from it: the client
+      // refreshes its token and calls login again, which then mints the cookie.
       await getAuth().setCustomUserClaims(decodedToken.uid, { role: actualDbRole })
-      claimsUpdated = true
+    }
+    else {
+      // Generate/mint and set Firebase Session Cookie
+      await createAndSetFirebaseSessionCookie(event, idToken)
     }
 
-    // Generate/mint and set Firebase Session Cookie
-    await createAndSetFirebaseSessionCookie(event, idToken)
-
     return apiResponse.success({
-      profile,
+      profile: toClientProfile(profile),
       role: actualDbRole,
       claimsUpdated,
     }, 'Login successful')

@@ -35,17 +35,14 @@ export function handleUtilityError(
       details?: string
       hint?: string
     }
-    const message = supabaseError.details || supabaseError.message || 'Database error'
-    const statusCode = supabaseError.code === '23505' ? 409 : 500
-    return apiResponse.error(message, statusCode)
+    if (supabaseError.code === '23505')
+      return apiResponse.error(supabaseError.details || supabaseError.message || 'Duplicate record', 409)
+    return internalError(error, defaultMessage)
   }
 
   // Catch firebase Auth errors
   if (error instanceof Error && error.name === 'AuthError') {
-    const authError = error as Error & { code?: string, details?: string, hint?: string }
-    const message = authError.details || authError.message || 'Authentication error'
-    const statusCode = authError.code === '23505' ? 409 : 500
-    return apiResponse.error(message, statusCode)
+    return internalError(error, defaultMessage)
   }
 
   // Catch Firebase Admin SDK errors (e.g. auth/email-already-exists)
@@ -71,9 +68,14 @@ export function handleUtilityError(
     )
   }
 
-  if (error instanceof Error) {
-    return apiResponse.error(error.message || defaultMessage, 500)
-  }
+  return internalError(error, defaultMessage)
+}
 
+/**
+ * 500: the client gets only the route's fallback message. The original error
+ * (DB, Firebase or vendor detail) stays in the server logs.
+ */
+function internalError(error: unknown, defaultMessage: string): ApiErrorResponse {
+  console.error(`[error-handler] ${defaultMessage}:`, error instanceof Error ? error.message : error)
   return apiResponse.error(defaultMessage, 500)
 }

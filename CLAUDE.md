@@ -37,25 +37,69 @@ Firebase Auth is the identity provider; Supabase `users` is the source of truth
 for role and verification state. **There is no Supabase Auth** — the server always
 talks to Supabase with the service-role key.
 
-**Two accepted credentials, checked in this order by every protected route:**
+**Two accepted credentials, checked in this order by every protected route** —
+always through the helper, never hand-rolled:
 
 ```ts
-const userId = event.context.user?.uid // 1. session cookie
-  || (await verifyAuthToken(event)).decodedToken.uid // 2. Bearer ID token
+const userId = await requireUserId(event) // 1. session cookie, 2. Bearer ID token; else throws 401
 ```
 
-1. **Session cookie** — `__session`, httpOnly, `sameSite: lax`, 14-day sliding window.
-   Minted by `createAndSetFirebaseSessionCookie()` on login/verify.
-   `01.auth-refresh.ts` verifies it on every request (with revocation check), re-sets
-   the cookie to slide the window, and attaches the decoded claims to
-   `event.context.user`. On failure it clears the cookie and returns JSON only for
-   `/api/*` paths so page requests can still render and redirect client-side.
+1. **Session cookie** — `__session`, httpOnly, `sameSite: lax`, **30 minutes** (a
+   Firebase session cookie's expiry is signed in when minted and cannot be extended;
+   the session is kept alive by minting a new one through `/api/auth/refresh`).
+   Minted by `createAndSetFirebaseSessionCookie()` on login/verify/refresh, and on login
+   only from a sign-in less than 5 minutes old (`isRecentSignIn`, `auth_time`).
+   `01.auth-refresh.ts` verifies it (with revocation check) for `/api/*` requests only —
+   pages get the user via `GET /api/auth/user` — then loads `role` + `status` from
+   `users` (`loadAccount`) on **every** request: `event.context.user.role` is always the
+   database role, and a non-active or deleted account loses the cookie immediately. An
+   expired/revoked/forged cookie is cleared and the request continues anonymously:
+   protected routes answer 401 themselves, public ones still work. A failed account
+   lookup answers 503 and keeps the cookie (an outage never logs everyone out). It
+   checks the pathname only, never the query string.
 2. **Bearer token** — `Authorization: Bearer <firebase idToken>`, verified by
-   `verifyAuthToken()` in `server/utils/auth-verifier.ts`. Throws 401 on a bad header
-   or an invalid token.
+   `verifyAuthToken()` in `server/utils/auth-verifier.ts`; `requireUserId` also checks
+   revocation and an active account and sets `event.context.user` with the database
+   role. 401 on a bad header or invalid token (the Firebase reason is logged, not returned).
+
+**Session refresh — `POST /api/auth/refresh`.** Bearer = the client SDK's current ID
+token. Verifies it with revocation, requires a verified email, an active account and a
+role claim equal to `users.role`, then mints a new 30-minute cookie. **Absolute limit:
+7 days from the original sign-in** (`auth_time`, which a refreshed ID token keeps, so
+refreshing never resets it); the last cookie is shortened to end with the window
+(`refreshedSessionLifetimeMs`, Firebase minimum 5 min). Every refusal clears the cookie
+except a 503 (database unavailable). Rate-limited 20/min. Answers:
+
+| Status / `error` | Meaning | Client should |
+|---|---|---|
+| 200 `{ role, expiresAt, absoluteExpiresAt }` | new cookie set | schedule the next refresh before `expiresAt` |
+| 409 `CLAIMS_REFRESH_REQUIRED` | role changed; claim synced | `getIdToken(true)`, call refresh once more |
+| 401 `SESSION_EXPIRED` | 7-day limit reached | sign out of Firebase, password sign-in |
+| 401 `REAUTH_REQUIRED` | token expired/revoked/missing, or no profile | sign out of Firebase, password sign-in |
+| 403 `ACCOUNT_SUSPENDED` | account not active (all devices revoked) | sign out, show the message |
+| 403 `EMAIL_NOT_VERIFIED` | email not verified | verification flow |
+| 503 | database unavailable; cookie kept | retry later, do not sign out |
+
+Refresh only on user activity (navigation, form actions) when `expiresAt` is near, and
+on a 401 from another API call (refresh once, then retry the original request once);
+never on a background timer, so 30 minutes of inactivity ends the session.
+**Refresh keeps a user authenticated; it is not transaction security** — every money
+route still enforces ownership, server-side pricing, idempotency and atomic RPCs.
+
+**Account status.** `users.status` must be `active`: login, verify and refresh refuse
+anything else with 403 `ACCOUNT_SUSPENDED`, and the per-request account check drops an
+existing session on its next request. A suspend route should still revoke the user's
+refresh tokens so the client SDK stops renewing.
+
+**Profiles reach the client only through `toClientProfile()`** (`utils/profile.ts`,
+explicit `CLIENT_PROFILE_COLUMNS`, never `select('*')`): every key is always present,
+empty values are `null`. Account deletion and password change re-authenticate with
+`verifyCurrentPassword()` (`utils/password.ts`).
 
 **Roles.** `user | admin`, stored in `users.role`, mirrored into Firebase custom
-claims. `login.post.ts` re-syncs the claim whenever it drifts from the DB;
+claims. `login.post.ts` re-syncs the claim whenever it drifts from the DB and, in that
+case, does **not** mint a cookie from the stale token (the client refreshes its token
+and calls login again);
 `admin/update-role.post.ts` updates the DB, sets the claim, and revokes refresh
 tokens so the change takes effect immediately. `event.context.user.role` is typed via
 `server/types/h3.d.ts`.
@@ -69,17 +113,23 @@ requester is that user or an admin. Keep this pattern on any new user-scoped rou
 ## 🛡️ Request security
 
 `02.csrf.ts` — origin check on `POST/PUT/PATCH/DELETE`. Expected host comes from
-`NUXT_SITE_URL`, falling back to `x-forwarded-host` / `host`. Skipped for `/_nuxt`,
+`NUXT_SITE_URL`; in dev only it falls back to `x-forwarded-host` / `host`, in
+production a request with an `Origin` is refused (403) until it is set. Skipped for `/_nuxt`,
 for `/api/webhook/*` (legitimately cross-origin, RSA-signed instead), and when there
 is no `Origin` header (internal server-side `$fetch`). Mismatch → 403.
 
-`admin-guard.ts` — every `/api/admin/*` path requires `event.context.user.role === 'admin'`.
-Admin routes therefore carry no auth code of their own.
+`admin-guard.ts` — every `/api/admin/*` path requires the session's role claim to be
+`admin` **and** `requireAdmin()` to confirm an active admin in `users` (the claim can be
+stale; the DB decides). Admin routes therefore carry no auth code of their own.
+
+Security headers (HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`) are set
+for every response in `nuxt.config.ts` `routeRules['/**']`. No CSP yet.
 
 `nuxt-api-shield` (configured in `nuxt.config.ts`) — IP rate limiting, backed by the
 `shield` storage (Redis when `REDIS_URL` is set, memory otherwise). Global 100/60s,
 ban 300s; tighter per-route caps on login (5), signup (3), forgot-password (3),
-BVN verify (3), checkout (20), virtual-account/* (20), PalmPay webhook (50),
+auth/verify (5), auth/logout (10), auth/refresh (20), BVN verify (3), checkout (20), checkout/subscribe (20),
+virtual-account/* (20), PalmPay webhook (50), admin/update-role (5),
 user/avatar (10), user/change-password (5), user/delete-account (3),
 customer-enquiry (10), admin/coral-pay/process-payment (5), admin/coral-pay/payment-lookup (20),
 admin/virtual-account/query-one (20), admin/reconcile-orders (5), `admin/orders/*` (10).
@@ -103,11 +153,14 @@ apiResponse.validationError(errors) // adds errors[]: { field, message, code }
 Catch blocks delegate to `handleUtilityError(error, fallbackMessage)`, which maps
 ZodError → 400 with per-field detail, Postgres `23505` → 409, Firebase
 `auth/email-already-exists` → 409, H3 `createError` → its own status, everything
-else → 500.
+else → 500 with the fallback message only (the original error is logged, never sent).
 
-Note the two co-existing styles: most routes **return** the error envelope, while
-`cart/*` re-throws H3 errors (`if (isError(error)) throw error`) so the real status
-code reaches the client. Follow whichever the neighbouring file uses.
+**Real HTTP status.** `plugins/api-status.ts` sends a returned error envelope with its
+`statusCode` as the HTTP status (`errorStatusFromBody`), so clients see 401/403/500, not
+200 — `$fetch`/`useFetch` treat them as errors. Note the two co-existing styles: most
+routes **return** the error envelope, while `cart/*` re-throws H3 errors
+(`if (isError(error)) throw error`). Both reach the client with the right status;
+follow whichever the neighbouring file uses.
 
 ---
 
@@ -493,7 +546,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 pnpm dev            # Nuxt dev server
 pnpm lint           # eslint (antfu config, stylistic on)
 pnpm typecheck      # vue-tsc
-pnpm test           # node:test — taxonomy, checkout pricing, CoralPay service, fulfillment (server/tests/); also run in CI
+pnpm test           # node:test — taxonomy, checkout pricing, CoralPay service, fulfillment, auth + session refresh (server/tests/; Firebase Admin and Supabase are stubbed); also run in CI
 pnpm db:types       # regenerate types/supabase-schema.ts from the linked project (formatted)
 pnpm db:generate    # schema.ts change → new SQL migration in server/database/migrations/
 pnpm db:new-sql --name=x  # empty migration for RPCs / functions / backfills

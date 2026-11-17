@@ -96,3 +96,11 @@ export const changePasswordSchema = z.object({
 })
 
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>
+
+// Account deletion is irreversible, so it requires the current password (re-authentication)
+export const deleteAccountSchema = z.object({
+  currentPassword: z.string({ message: 'Current password is required' })
+    .min(1, 'Current password is required'),
+})
+
+export type DeleteAccountInput = z.infer<typeof deleteAccountSchema>

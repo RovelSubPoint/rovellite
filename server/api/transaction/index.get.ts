@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { getRovelsubUserTransactions } from '#server/utils/transaction/get-by-user'
@@ -12,13 +12,7 @@ const transactionsSchema = z.object({
 
 export default defineEventHandler(async (event) => {
   try {
-    const authUid
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!authUid) {
-      return apiResponse.error('Authentication is required to fetch transactions', 401)
-    }
+    const authUid = await requireUserId(event)
 
     const query = getQuery(event)
     const { userId: rawUserId, limit } = transactionsSchema.parse(query)

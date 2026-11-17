@@ -2,7 +2,7 @@ import { defineEventHandler, readBody } from 'h3'
 import { z } from 'zod'
 import { fulfillOrder } from '#server/tasks/fulfill'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { debitRovelsubUserWallet } from '#server/utils/wallet'
@@ -29,13 +29,7 @@ export default defineEventHandler(async (event) => {
     const payload = subscribeSchema.parse(body)
 
     // Authenticate user via session context or Bearer token
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!userId) {
-      return apiResponse.error('Authentication is required to subscribe', 401)
-    }
+    const userId = await requireUserId(event)
 
     const adminSupabase = createAdminSupabaseClient()
 

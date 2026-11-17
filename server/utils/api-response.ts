@@ -73,3 +73,19 @@ export function isSuccessResponse<T = unknown>(res: unknown): res is ApiSuccessR
     && 'data' in res
   )
 }
+
+/**
+ * HTTP status an error envelope should be sent with: its `statusCode` when the
+ * body is `{ success: false, statusCode: 4xx/5xx }`, otherwise undefined.
+ * Used by plugins/api-status.ts so handlers can keep returning the envelope.
+ */
+export function errorStatusFromBody(body: unknown): number | undefined {
+  if (typeof body !== 'object' || body === null)
+    return undefined
+
+  const { success, statusCode } = body as { success?: unknown, statusCode?: unknown }
+  if (success !== false || typeof statusCode !== 'number' || !Number.isInteger(statusCode))
+    return undefined
+
+  return statusCode >= 400 && statusCode <= 599 ? statusCode : undefined
+}

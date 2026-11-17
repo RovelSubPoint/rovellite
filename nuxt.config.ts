@@ -122,6 +122,15 @@ export default defineNuxtConfig({
 
   routeRules: {
     '/': { prerender: true },
+    // Baseline security headers on every response (no CSP yet: needs a frontend asset audit)
+    '/**': {
+      headers: {
+        'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+        'X-Frame-Options': 'DENY',
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'strict-origin-when-cross-origin',
+      },
+    },
   },
 
   compatibilityDate: '2025-01-15',
@@ -199,8 +208,12 @@ export default defineNuxtConfig({
       { path: '/api/auth/login', max: 5, duration: 60, ban: 300 },
       { path: '/api/auth/signup', max: 3, duration: 60, ban: 300 },
       { path: '/api/auth/forgot-password', max: 3, duration: 60, ban: 300 },
+      { path: '/api/auth/verify', max: 5, duration: 60, ban: 300 },
+      { path: '/api/auth/logout', max: 10, duration: 60, ban: 300 },
+      { path: '/api/auth/refresh', max: 20, duration: 60, ban: 300 },
       { path: '/api/bvn/verify', max: 3, duration: 60, ban: 300 },
       { path: '/api/checkout', max: 20, duration: 60, ban: 300 },
+      { path: '/api/checkout/subscribe', max: 20, duration: 60, ban: 300 },
       { path: '/api/virtual-account/*', pattern: true, max: 20, duration: 60, ban: 300 },
       { path: '/api/webhook/palmpay', max: 50, duration: 60, ban: 300 },
       { path: '/api/user/avatar', max: 10, duration: 60, ban: 300 },
@@ -211,6 +224,7 @@ export default defineNuxtConfig({
       { path: '/api/admin/coral-pay/payment-lookup', max: 20, duration: 60, ban: 300 },
       { path: '/api/admin/virtual-account/query-one', max: 20, duration: 60, ban: 300 },
       { path: '/api/admin/reconcile-orders', max: 5, duration: 60, ban: 300 },
+      { path: '/api/admin/update-role', max: 5, duration: 60, ban: 300 },
       { path: '/api/admin/orders/*', pattern: true, max: 10, duration: 60, ban: 300 },
     ],
   },

@@ -1,22 +1,13 @@
 import { addCartItemSchema } from '~~/shared/validations/cart'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { addOrUpdateCartItem } from '#server/utils/cart-service'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
 export default defineEventHandler(async (event) => {
   try {
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!userId) {
-      throw createError({
-        statusCode: 401,
-        statusMessage: 'Authentication required',
-      })
-    }
+    const userId = await requireUserId(event)
 
     const input = await readValidatedBody(event, addCartItemSchema.parse)
 

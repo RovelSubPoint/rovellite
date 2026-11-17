@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { handleUtilityError } from '~~/server/utils/error-handler'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { verifyBvn } from '#server/utils/bvn/verify'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
@@ -14,13 +14,7 @@ const bvnSchema = z.object({
 
 export default defineEventHandler(async (event) => {
   try {
-    const authUid
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!authUid) {
-      return apiResponse.error('Authentication is required for BVN verification', 401)
-    }
+    const authUid = await requireUserId(event)
 
     const body = await readBody(event)
     const { userId: rawUserId, bvn } = bvnSchema.parse(body || {})

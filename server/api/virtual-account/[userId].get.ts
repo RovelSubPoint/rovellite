@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { apiResponse, isSuccessResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { queryPalmPayVirtualAccount } from '#server/utils/virtual-account/query'
@@ -11,13 +11,7 @@ const getVaSchema = z.object({
 
 export default defineEventHandler(async (event) => {
   try {
-    const authUid
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!authUid) {
-      return apiResponse.error('Authentication is required to view virtual account', 401)
-    }
+    const authUid = await requireUserId(event)
 
     const userId = getRouterParam(event, 'userId')
     const { userId: validatedUserId } = getVaSchema.parse({ userId })

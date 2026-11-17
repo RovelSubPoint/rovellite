@@ -1,8 +1,10 @@
 import admin from 'firebase-admin'
-import { defineEventHandler } from 'h3'
+import { defineEventHandler, readBody } from 'h3'
+import { deleteAccountSchema } from '~~/shared/validations/auth'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
+import { verifyCurrentPassword } from '#server/utils/password'
 import { clearFirebaseSessionCookie } from '#server/utils/session'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
@@ -15,13 +17,20 @@ import { createAdminSupabaseClient } from '#server/utils/supabase'
  */
 export default defineEventHandler(async (event) => {
   try {
-    // Authenticate via session cookie or Bearer token
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
+    const userId = await requireUserId(event)
 
-    if (!userId) {
-      return apiResponse.error('Authentication is required to delete your account', 401)
+    const body = await readBody(event)
+    const { currentPassword } = deleteAccountSchema.parse(body ?? {})
+
+    // Re-authenticate: deletion is irreversible, a valid session alone is not enough
+    const userRecord = await admin.auth().getUser(userId)
+    if (!userRecord.email) {
+      return apiResponse.error('This account has no email address and cannot use password sign-in', 400)
+    }
+
+    const check = await verifyCurrentPassword(userRecord.email, currentPassword, useRuntimeConfig().public.firebase.apiKey)
+    if (!check.ok) {
+      return apiResponse.error(check.message, check.statusCode)
     }
 
     const adminSupabase = createAdminSupabaseClient()
