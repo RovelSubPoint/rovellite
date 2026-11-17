@@ -5,12 +5,13 @@ export interface CatalogItem {
   kind: 'telco' | 'isp'
 }
 
-export type ProductType = 'airtime' | 'data' | 'electricity' | 'paytv' | 'betting' | 'education' | 'transport'
+export type ProductType = 'airtime' | 'data' | 'electricity' | 'solar' | 'paytv' | 'betting' | 'education' | 'transport'
 
 export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
   'airtime',
   'data',
   'electricity',
+  'solar',
   'paytv',
   'betting',
   'education',
@@ -28,7 +29,23 @@ export const SAFE_SLUG_PATTERN = /^[\w-]{1,64}$/
 const AIRTIME_KEYWORDS = ['airtime', 'prepaid', 'topup', 'recharge'] as const
 
 // Non-airtime group slugs that pass through directly
-const PASSTHROUGH_CATEGORIES = new Set<ProductType>(['electricity', 'paytv', 'betting', 'education', 'transport'])
+const PASSTHROUGH_CATEGORIES = new Set<ProductType>(['electricity', 'solar', 'paytv', 'betting', 'education', 'transport'])
+
+/**
+ * CoralPay has no solar biller group: solar providers (okra_solar, oolu_solar,
+ * pas_solar, …) are listed inside ELECTRIC_DISCOS. They are split out by
+ * keyword on the biller's slug or name, plus the vendor slugs below for
+ * providers whose name doesn't say "solar". Solar mini-grid operators (Saba
+ * Energy, Sossai, Privida, …) sell meter tokens and stay in electricity.
+ */
+const SOLAR_KEYWORDS = ['solar'] as const
+
+const SOLAR_VENDOR_SLUGS = new Set([
+  'LUMOS',
+  'GREEN_LIGHT_PLANET', // Sun King
+  'CLOUD_ENERGY',
+  'A4T',
+])
 
 /**
  * Maps client-facing category names to their canonical DB `ProductType`.
@@ -113,6 +130,27 @@ function classifyTelcoPackage(pkg: PackageInfo): 'airtime' | 'data' {
   if (amount === 0)
     return 'airtime'
   return isKeywordAirtime(pkg) ? 'airtime' : 'data'
+}
+
+/**
+ * Resolves the local category of a non-AIRTIME_AND_DATA biller. Same as the
+ * group's category, except solar providers in ELECTRIC_DISCOS, which become
+ * 'solar'. Used for `billers.category` and as the group category when
+ * classifying the biller's packages, so both stay in step.
+ */
+export function resolveBillerCategory(
+  groupSlug: string,
+  groupCategory: string,
+  biller: { slug?: string | null, name?: string | null },
+): string {
+  if (groupSlug !== 'ELECTRIC_DISCOS')
+    return groupCategory
+
+  if (SOLAR_VENDOR_SLUGS.has((biller.slug ?? '').toUpperCase()))
+    return 'solar'
+
+  const text = `${biller.slug ?? ''} ${biller.name ?? ''}`.toLowerCase()
+  return SOLAR_KEYWORDS.some(keyword => text.includes(keyword)) ? 'solar' : groupCategory
 }
 
 /**
