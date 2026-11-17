@@ -4,6 +4,7 @@ import {
   getCatalogItemByPublicSlug,
   getCatalogItemByVendorSlug,
   isKeywordAirtime,
+  resolveBillerCategory,
   resolveCategory,
   SAFE_SLUG_PATTERN,
   selectPrimaryAirtimePlan,
@@ -33,6 +34,24 @@ assert.equal(
   'betting',
 )
 
+// Solar providers are listed inside ELECTRIC_DISCOS and split out by keyword
+assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug: 'OKRA_SOLAR', name: 'Okra Solar' }), 'solar')
+assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug: 'oolu_solar', name: 'Oolu' }), 'solar')
+assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug: 'PAS', name: 'PAS Solar' }), 'solar')
+assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug: 'IKEDC', name: 'Ikeja Electric' }), 'electricity')
+// Solar providers whose name lacks the keyword come from the vendor slug list (any case)
+for (const slug of ['LUMOS', 'green_light_planet', 'CLOUD_ENERGY', 'a4t'])
+  assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug, name: slug }), 'solar', slug)
+// Solar mini-grid operators sell meter tokens and stay in electricity
+for (const slug of ['SABA_ENERGY', 'SOSSAI', 'PRIVIDA', 'PRIVDA_STEAMACO', 'SMARTER_GRID'])
+  assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug, name: slug }), 'electricity', slug)
+// Only ELECTRIC_DISCOS is split; other groups keep their category
+assert.equal(resolveBillerCategory('PAY_TV', 'paytv', { slug: 'SOLAR_TV', name: 'Solar TV' }), 'paytv')
+assert.equal(
+  classifyProductType('ELECTRIC_DISCOS', 'solar', 'OKRA_SOLAR', { amount: 0, slug: 'okra_solar_payment', name: 'Okra Solar Payment' }),
+  'solar',
+)
+
 // resolveCategory alias tests
 assert.equal(resolveCategory('betting'), 'betting')
 assert.equal(resolveCategory('BETTING'), 'betting')
@@ -40,6 +59,7 @@ assert.equal(resolveCategory('betting_and_lottery'), 'betting')
 assert.equal(resolveCategory('BETTING_AND_LOTTERY'), 'betting')
 assert.equal(resolveCategory('electricity'), 'electricity')
 assert.equal(resolveCategory('paytv'), 'paytv')
+assert.equal(resolveCategory('SOLAR'), 'solar')
 
 // ISP classification (Smile, Spectranet, Swift, IPNX, VDT)
 assert.equal(

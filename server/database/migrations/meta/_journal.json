@@ -43,6 +43,13 @@
       "when": 1794678336471,
       "tag": "0005_order_financial_status",
       "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1794907637151,
+      "tag": "0006_add_solar_product_type",
+      "breakpoints": true
     }
   ]
 }

@@ -126,7 +126,7 @@ export const subscriptionPlans = pgTable('subscription_plans', {
     name: 'subscription_plans_biller_id_fkey',
   }).onDelete('set null'),
   check('subscription_plans_price_check', sql`price >= (0)::numeric`),
-  check('subscription_plans_product_type_check', sql`product_type = ANY (ARRAY['airtime'::text, 'data'::text, 'electricity'::text, 'paytv'::text, 'betting'::text, 'education'::text, 'transport'::text])`),
+  check('subscription_plans_product_type_check', sql`product_type = ANY (ARRAY['airtime'::text, 'data'::text, 'electricity'::text, 'solar'::text, 'paytv'::text, 'betting'::text, 'education'::text, 'transport'::text])`),
 ]).enableRLS()
 
 export const virtualAccounts = pgTable('virtual_accounts', {

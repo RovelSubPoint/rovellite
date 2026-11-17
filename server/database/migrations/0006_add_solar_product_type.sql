@@ -1,0 +1,2 @@
+ALTER TABLE "subscription_plans" DROP CONSTRAINT "subscription_plans_product_type_check";--> statement-breakpoint
+ALTER TABLE "subscription_plans" ADD CONSTRAINT "subscription_plans_product_type_check" CHECK (product_type = ANY (ARRAY['airtime'::text, 'data'::text, 'electricity'::text, 'solar'::text, 'paytv'::text, 'betting'::text, 'education'::text, 'transport'::text]));

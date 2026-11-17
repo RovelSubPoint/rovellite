@@ -105,7 +105,7 @@ async function fetchBillers(
     }))
   }
 
-  // Categories like electricity, paytv, betting
+  // Categories like electricity, solar, paytv, betting
   const { data: billers, error } = await adminSupabase
     .from('billers')
     .select('id, name, slug, category, skip_validation')

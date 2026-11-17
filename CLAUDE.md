@@ -410,9 +410,13 @@ lookup 10m, cart validation 20m. Keys are built only through `cacheKeys.*`.
 `tasks/sync-coralpay-catalog.ts` pulls six CoralPay biller groups (electricity,
 PayTV, airtime & data, betting & lottery, transport & toll, education) into the
 local `billers` and `subscription_plans` tables. Each package is classified into a
-`ProductType` (`airtime | data | electricity | paytv | betting | education |
+`ProductType` (`airtime | data | electricity | solar | paytv | betting | education |
 transport`) by `utils/catalog-taxonomy.ts` (unit-tested in `catalog-taxonomy.test.ts`);
-that list must match the `subscription_plans.product_type` CHECK constraint. Scheduled nightly at **02:00** via `nitro.scheduledTasks`, and triggerable by
+that list must match the `subscription_plans.product_type` CHECK constraint.
+CoralPay has no solar group: solar providers arrive inside `ELECTRIC_DISCOS` and
+`resolveBillerCategory()` moves any biller with "solar" in its slug or name, or listed
+in `SOLAR_VENDOR_SLUGS` (Lumos, Green Light Planet, …), to `solar` (biller `category`
+and plan `product_type`); ids are unchanged. Solar mini-grids stay in electricity. Scheduled nightly at **02:00** via `nitro.scheduledTasks`, and triggerable by
 an admin at `POST /api/admin/sync-catalog`.
 
 How the sync behaves (keep these properties when changing it):

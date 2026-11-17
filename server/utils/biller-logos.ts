@@ -13,6 +13,7 @@ const CATEGORY_FALLBACKS: Record<string, string> = {
   airtime: '/images/data/mtn.png',
   data: '/images/data/mtn.png',
   electricity: '/images/electricity/Canva.png',
+  solar: '/images/rs-placeholder.png', // no solar logos yet; add per-slug entries below
   paytv: '/images/paytv/dstv.png',
   betting: '/images/betting/default.png',
   education: '/images/education/Canva.png',

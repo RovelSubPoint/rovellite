@@ -5,6 +5,7 @@ import {
   classifyProductType,
   getCatalogItemByVendorSlug,
   isKeywordAirtime,
+  resolveBillerCategory,
   SAFE_SLUG_PATTERN,
   selectPrimaryAirtimePlan,
 } from '#server/utils/catalog-taxonomy'
@@ -347,8 +348,11 @@ async function runSync() {
         }, errors)
       }
       else {
-        // Electricity, Pay TV, Betting, Transport, Education
+        // Electricity, Solar, Pay TV, Betting, Transport, Education.
+        // Solar providers come inside ELECTRIC_DISCOS; the id stays derived from
+        // the vendor slug, so moving them to 'solar' keeps existing orders and carts.
         const billerId = generateDeterministicUuid(`coralpay:biller:${lowerVendorSlug}`)
+        const category = resolveBillerCategory(group.slug, group.category, biller)
 
         const billerPayload: BillerInsert = {
           id: billerId,
@@ -357,7 +361,7 @@ async function runSync() {
           slug: lowerVendorSlug,
           vendor_slug: rawVendorSlug,
           group_slug: group.slug,
-          category: group.category,
+          category,
           skip_validation: biller.skipValidation ?? false,
           is_restricted: biller.isRestricted ?? false,
           handle_with_product_code: biller.handleWithProductCode ?? false,
@@ -380,7 +384,7 @@ async function runSync() {
           coralpayBillerId: biller.id,
           vendorSlug: rawVendorSlug,
           groupSlug: group.slug,
-          groupCategory: group.category,
+          groupCategory: category,
           label: lowerVendorSlug,
         }, errors)
       }
