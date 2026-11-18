@@ -3,6 +3,8 @@ import admin from 'firebase-admin'
 import { defineEventHandler, getCookie } from 'h3'
 import { apiResponse } from '~~/server/utils/api-response'
 import { loadAccount } from '~~/server/utils/auth-verifier'
+import { isAuthServiceUnavailable } from '~~/server/utils/firebase-errors'
+import { consumeUserRateLimit } from '~~/server/utils/rate-limit'
 import { clearFirebaseSessionCookie } from '~~/server/utils/session'
 
 export default defineEventHandler(async (event) => {
@@ -24,11 +26,17 @@ export default defineEventHandler(async (event) => {
     // Verify the session cookie and check for revocation (logout, password change, role change)
     claims = await admin.auth().verifySessionCookie(sessionCookie, true)
   }
-  catch {
+  catch (error) {
+    event.context.user = undefined
+    // Firebase itself is down: keep the cookie, protected routes answer 503
+    if (isAuthServiceUnavailable(error)) {
+      console.error(JSON.stringify({ level: 'error', service: 'auth', event: 'session_check_unavailable', code: (error as { code?: string }).code }))
+      event.context.authUnavailable = true
+      return
+    }
     // Expired, revoked or forged: drop it and continue anonymously.
     // Protected routes answer 401 themselves; public ones still work.
     clearFirebaseSessionCookie(event)
-    event.context.user = undefined
     return
   }
 
@@ -45,9 +53,16 @@ export default defineEventHandler(async (event) => {
 
     event.context.user = { ...claims, role: account.role as UserRole }
   }
-  catch (error: any) {
-    // Database unavailable: fail closed for this request but keep the cookie
+  catch {
+    // Database unavailable: keep the cookie; protected routes answer 503 (fail
+    // closed), public routes are still served
     event.context.user = undefined
-    return apiResponse.error(error?.statusMessage ?? 'Could not verify your account. Please try again.', error?.statusCode ?? 503)
+    event.context.authUnavailable = true
+    return
   }
+
+  // Per-user limit, keyed by the verified uid (the IP limit already ran)
+  const refusal = await consumeUserRateLimit(event, claims.uid)
+  if (refusal)
+    return apiResponse.error(refusal.message, 429, 'RATE_LIMITED')
 })

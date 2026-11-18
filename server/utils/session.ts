@@ -28,11 +28,16 @@ const COOKIE_OPTIONS = {
 } as const
 
 export function setFirebaseSessionCookie(event: H3Event, sessionCookie: string, expiresInMs = SESSION_TTL_MS) {
-  setCookie(event, SESSION_COOKIE, sessionCookie, { ...COOKIE_OPTIONS, maxAge: Math.floor(expiresInMs / 1000) })
+  setCookie(event, SESSION_COOKIE, sessionCookie, {
+    ...COOKIE_OPTIONS,
+    maxAge: Math.floor(expiresInMs / 1000),
+    expires: new Date(Date.now() + expiresInMs), // for clients that ignore Max-Age
+  })
 }
 
 export function clearFirebaseSessionCookie(event: H3Event) {
-  deleteCookie(event, SESSION_COOKIE, COOKIE_OPTIONS)
+  // Same name, path and flags as when set, or the browser keeps the original
+  deleteCookie(event, SESSION_COOKIE, { ...COOKIE_OPTIONS, expires: new Date(0) })
 }
 
 export async function createAndSetFirebaseSessionCookie(event: H3Event, idToken: string, expiresInMs = SESSION_TTL_MS) {

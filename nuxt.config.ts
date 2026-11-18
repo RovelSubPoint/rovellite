@@ -11,7 +11,6 @@ export default defineNuxtConfig({
     '@pinia/nuxt',
     '@vueuse/nuxt',
     'nuxt-echarts',
-    'nuxt-api-shield',
   ],
   // configuration for components in pages folders
   pages: {
@@ -155,10 +154,6 @@ export default defineNuxtConfig({
         driver: process.env.REDIS_URL ? 'redis' : 'memory',
         ...(process.env.REDIS_URL ? { url: process.env.REDIS_URL } : {}),
       },
-      shield: {
-        driver: process.env.REDIS_URL ? 'redis' : 'memory',
-        ...(process.env.REDIS_URL ? { url: process.env.REDIS_URL } : {}),
-      },
     },
   },
   vite: {
@@ -193,39 +188,5 @@ export default defineNuxtConfig({
     },
     preload: true,
     // display: 'swap',
-  },
-
-  nuxtApiShield: {
-    limit: {
-      max: 100,
-      duration: 60,
-      ban: 300,
-    },
-    security: {
-      trustXForwardedFor: true,
-    },
-    routes: [
-      { path: '/api/auth/login', max: 5, duration: 60, ban: 300 },
-      { path: '/api/auth/signup', max: 3, duration: 60, ban: 300 },
-      { path: '/api/auth/forgot-password', max: 3, duration: 60, ban: 300 },
-      { path: '/api/auth/verify', max: 5, duration: 60, ban: 300 },
-      { path: '/api/auth/logout', max: 10, duration: 60, ban: 300 },
-      { path: '/api/auth/refresh', max: 20, duration: 60, ban: 300 },
-      { path: '/api/bvn/verify', max: 3, duration: 60, ban: 300 },
-      { path: '/api/checkout', max: 20, duration: 60, ban: 300 },
-      { path: '/api/checkout/subscribe', max: 20, duration: 60, ban: 300 },
-      { path: '/api/virtual-account/*', pattern: true, max: 20, duration: 60, ban: 300 },
-      { path: '/api/webhook/palmpay', max: 50, duration: 60, ban: 300 },
-      { path: '/api/user/avatar', max: 10, duration: 60, ban: 300 },
-      { path: '/api/user/change-password', max: 5, duration: 60, ban: 300 },
-      { path: '/api/user/delete-account', max: 3, duration: 60, ban: 300 },
-      { path: '/api/customer-enquiry', max: 10, duration: 60, ban: 300 },
-      { path: '/api/admin/coral-pay/process-payment', max: 5, duration: 60, ban: 300 },
-      { path: '/api/admin/coral-pay/payment-lookup', max: 20, duration: 60, ban: 300 },
-      { path: '/api/admin/virtual-account/query-one', max: 20, duration: 60, ban: 300 },
-      { path: '/api/admin/reconcile-orders', max: 5, duration: 60, ban: 300 },
-      { path: '/api/admin/update-role', max: 5, duration: 60, ban: 300 },
-      { path: '/api/admin/orders/*', pattern: true, max: 10, duration: 60, ban: 300 },
-    ],
   },
 })

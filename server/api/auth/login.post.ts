@@ -3,6 +3,7 @@ import { getAuth } from 'firebase-admin/auth'
 import { defineEventHandler } from 'h3'
 import { verifyAuthToken } from '~~/server/utils/auth-verifier'
 import { handleUtilityError } from '~~/server/utils/error-handler'
+import { enforceUserRateLimit } from '~~/server/utils/rate-limit'
 import { createAndSetFirebaseSessionCookie, isRecentSignIn } from '~~/server/utils/session'
 import { apiResponse } from '#server/utils/api-response'
 import { CLIENT_PROFILE_COLUMNS, toClientProfile } from '#server/utils/profile'
@@ -16,6 +17,7 @@ export default defineEventHandler(async (event) => {
 
     // Verify Firebase ID Token, including revocation
     const { decodedToken, idToken } = await verifyAuthToken(event, true)
+    await enforceUserRateLimit(event, decodedToken.uid)
 
     // Only a fresh sign-in may be turned into a session cookie
     if (!isRecentSignIn(decodedToken.auth_time)) {

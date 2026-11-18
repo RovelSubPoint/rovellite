@@ -4,6 +4,7 @@ import { defineEventHandler } from 'h3'
 import { apiResponse } from '#server/utils/api-response'
 import { loadAccount, verifyAuthToken } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
+import { enforceUserRateLimit } from '#server/utils/rate-limit'
 import {
   absoluteSessionExpiry,
   clearFirebaseSessionCookie,
@@ -34,11 +35,17 @@ export default defineEventHandler(async (event) => {
     try {
       verified = await verifyAuthToken(event, true)
     }
-    catch {
+    catch (error: any) {
+      // Firebase unavailable (503): keep the cookie; the client retries later
+      if (error?.statusCode !== 401)
+        throw error
       return reject(event, 'Your session has ended. Please sign in again.', 401, 'REAUTH_REQUIRED')
     }
     const { decodedToken, idToken } = verified
     const uid = decodedToken.uid
+
+    // Per-user limit (verified uid). A 429 keeps the cookie: it is not a sign-out
+    await enforceUserRateLimit(event, uid)
 
     if (!decodedToken.email_verified) {
       return reject(event, 'Email not verified. Please verify your email to log in.', 403, 'EMAIL_NOT_VERIFIED')
@@ -50,7 +57,8 @@ export default defineEventHandler(async (event) => {
       return reject(event, 'For your security, please sign in again.', 401, 'SESSION_EXPIRED')
     }
 
-    // Role and status from the database (a lookup failure throws 503 and keeps the cookie)
+    // Role and status from the database (a lookup failure throws 503 and keeps the cookie,
+    // as does Firebase being unavailable below)
     const account = await loadAccount(uid)
 
     if (!account) {

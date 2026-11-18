@@ -19,7 +19,7 @@ checkout → background task fulfills the order with CoralPay → refund only wh
 |---|---|
 | `server/api/` | Nitro route handlers — thin: auth → validate → delegate → `apiResponse` |
 | `server/utils/` | Service layer. All DB, vendor and crypto logic lives here |
-| `server/middleware/` | Global middleware, runs alphabetically: `01.auth-refresh` → `02.csrf` → `admin-guard` |
+| `server/middleware/` | Global middleware, runs alphabetically: `00.rate-limit` → `01.auth-refresh` → `02.csrf` → `admin-guard` |
 | `server/plugins/` | `firebase-admin.ts` — initializes the Admin SDK once at Nitro boot |
 | `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `reconcile-vendor-orders.ts`, `sync-coralpay-catalog.ts` |
 | `server/database/` | `schema.ts` (Drizzle, source of truth), `migrations/` (generated + custom SQL), `legacy/` (applied history) |
@@ -54,9 +54,12 @@ const userId = await requireUserId(event) // 1. session cookie, 2. Bearer ID tok
    `users` (`loadAccount`) on **every** request: `event.context.user.role` is always the
    database role, and a non-active or deleted account loses the cookie immediately. An
    expired/revoked/forged cookie is cleared and the request continues anonymously:
-   protected routes answer 401 themselves, public ones still work. A failed account
-   lookup answers 503 and keeps the cookie (an outage never logs everyone out). It
-   checks the pathname only, never the query string.
+   protected routes answer 401 themselves, public ones still work. When the cookie
+   cannot be checked — Firebase unavailable (`isAuthServiceUnavailable`, `utils/firebase-errors.ts`:
+   `app/*` codes, `auth/internal-error`) or the account lookup fails — the cookie is kept and
+   `event.context.authUnavailable` is set: protected and admin routes answer 503, public
+   routes are still served (an outage never logs everyone out). It checks the pathname
+   only, never the query string.
 2. **Bearer token** — `Authorization: Bearer <firebase idToken>`, verified by
    `verifyAuthToken()` in `server/utils/auth-verifier.ts`; `requireUserId` also checks
    revocation and an active account and sets `event.context.user` with the database
@@ -68,7 +71,7 @@ role claim equal to `users.role`, then mints a new 30-minute cookie. **Absolute 
 7 days from the original sign-in** (`auth_time`, which a refreshed ID token keeps, so
 refreshing never resets it); the last cookie is shortened to end with the window
 (`refreshedSessionLifetimeMs`, Firebase minimum 5 min). Every refusal clears the cookie
-except a 503 (database unavailable). Rate-limited 20/min. Answers:
+except a 503 (database unavailable) and a 429. Rate-limited 10/min per user. Answers:
 
 | Status / `error` | Meaning | Client should |
 |---|---|---|
@@ -78,7 +81,8 @@ except a 503 (database unavailable). Rate-limited 20/min. Answers:
 | 401 `REAUTH_REQUIRED` | token expired/revoked/missing, or no profile | sign out of Firebase, password sign-in |
 | 403 `ACCOUNT_SUSPENDED` | account not active (all devices revoked) | sign out, show the message |
 | 403 `EMAIL_NOT_VERIFIED` | email not verified | verification flow |
-| 503 | database unavailable; cookie kept | retry later, do not sign out |
+| 503 | database or Firebase unavailable; cookie kept | retry later, do not sign out |
+| 429 `RATE_LIMITED` | too many refreshes (`Retry-After` header); cookie kept | wait, do not sign out |
 
 Refresh only on user activity (navigation, form actions) when `expiresAt` is near, and
 on a 401 from another API call (refresh once, then retry the original request once);
@@ -125,14 +129,25 @@ stale; the DB decides). Admin routes therefore carry no auth code of their own.
 Security headers (HSTS, `X-Frame-Options: DENY`, `nosniff`, `Referrer-Policy`) are set
 for every response in `nuxt.config.ts` `routeRules['/**']`. No CSP yet.
 
-`nuxt-api-shield` (configured in `nuxt.config.ts`) — IP rate limiting, backed by the
-`shield` storage (Redis when `REDIS_URL` is set, memory otherwise). Global 100/60s,
-ban 300s; tighter per-route caps on login (5), signup (3), forgot-password (3),
-auth/verify (5), auth/logout (10), auth/refresh (20), BVN verify (3), checkout (20), checkout/subscribe (20),
-virtual-account/* (20), PalmPay webhook (50), admin/update-role (5),
-user/avatar (10), user/change-password (5), user/delete-account (3),
-customer-enquiry (10), admin/coral-pay/process-payment (5), admin/coral-pay/payment-lookup (20),
-admin/virtual-account/query-one (20), admin/reconcile-orders (5), `admin/orders/*` (10).
+**Rate limiting — `utils/rate-limit.ts`** (one table, `RATE_LIMIT_RULES`; only listed
+routes are limited, prefix rules `/x/*` cover every depth). Two tiers, each a separate
+bucket per route — exceeding one route never blocks another, and there is no extra ban
+beyond the window:
+- **`ip`** — `00.rate-limit.ts`, before any Firebase/DB work. Generous, because Nigerian
+  mobile carriers put many customers behind one NAT address. IP = the X-Forwarded-For
+  entry `TRUSTED_PROXY_HOPS` from the right (Vercel: 1, it overwrites the header; default
+  0 = socket peer), never the client-controlled left; IPv6 is bucketed by /64.
+- **`user`** — strict, keyed by the **verified** uid only: in `01.auth-refresh` (cookie),
+  `requireUserId` (Bearer), and `login` / `verify` / `refresh` after token verification
+  (`enforceUserRateLimit`). Counted once per request; a forged token never spends a
+  user's quota.
+
+Counters are fixed windows incremented atomically (one Lua `INCR` + `PEXPIRE` on Redis via
+`ioredis`; an in-process Map without `REDIS_URL`, per instance — **production must set
+`REDIS_URL`**). A limiter error lets the request through (logged). A refusal is **429
+`RATE_LIMITED`** with `Retry-After`. Per-user caps: login/verify 5/min, refresh 10/min,
+checkout 20/min, BVN 3/min, change-password 5 / delete-account 3 per 15 min, admin routes
+5–20/min; see the table for the IP caps.
 
 Webhook signatures: PalmPay uses RSA-SHA1 over an MD5 digest of sorted params
 (`utils/palmpay/sign.ts`); `utils/crypto.ts` holds an HMAC-SHA256 verifier with
@@ -565,7 +580,7 @@ When adding a server route:
 4. Return `apiResponse.*`; catch into `handleUtilityError`.
 5. Touching money? Write or extend a Postgres RPC. Never sequence reads and writes
    in TypeScript to move a balance.
-6. Add a rate-limit entry in `nuxtApiShield.routes` for anything sensitive or costly.
+6. Add an entry to `RATE_LIMIT_RULES` (`utils/rate-limit.ts`) for anything sensitive or costly — an `ip` cap, plus a `user` cap if the route is authenticated.
 
 Debugging: Supabase logs for RPC failures; `orders.status` + `vendor_request` /
 `vendor_response` / `error_message` for fulfillment; PalmPay client logs are

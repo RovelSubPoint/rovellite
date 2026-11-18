@@ -2,6 +2,8 @@ import type { H3Event } from 'h3'
 import type { UserRole, UserStatus } from '~~/types/supabase'
 import admin from 'firebase-admin'
 import { createError, getHeader } from 'h3'
+import { AUTH_UNAVAILABLE_MESSAGE, isAuthServiceUnavailable } from './firebase-errors'
+import { enforceUserRateLimit } from './rate-limit'
 import { createAdminSupabaseClient } from './supabase'
 
 const FORBIDDEN_MESSAGE = 'You do not have permission to perform this action.'
@@ -13,7 +15,7 @@ export interface AccountState {
 
 /**
  * Extracts and verifies the Firebase Bearer token from the Authorization header.
- * Throws a 401 H3Error if missing or invalid.
+ * Throws a 401 H3Error if missing or invalid, 503 if Firebase is unavailable.
  */
 export async function verifyAuthToken(event: H3Event, checkRevoked = false) {
   const authHeader = getHeader(event, 'Authorization')
@@ -32,6 +34,10 @@ export async function verifyAuthToken(event: H3Event, checkRevoked = false) {
     return { decodedToken, idToken }
   }
   catch (error: any) {
+    if (isAuthServiceUnavailable(error)) {
+      console.error(JSON.stringify({ level: 'error', service: 'auth', event: 'auth_service_unavailable', code: error?.code }))
+      throw createError({ statusCode: 503, statusMessage: AUTH_UNAVAILABLE_MESSAGE })
+    }
     // The Firebase reason (expired, revoked, wrong project, …) stays in the logs
     console.warn(JSON.stringify({ level: 'warn', service: 'auth', event: 'id_token_rejected', code: error?.code }))
     throw createError({
@@ -74,6 +80,11 @@ export async function requireUserId(event: H3Event): Promise<string> {
   if (sessionUid)
     return sessionUid
 
+  // The session cookie could not be checked (Firebase or database down): the
+  // caller is not anonymous, so answer 503 rather than a 401 that reads as "signed out"
+  if (event.context.authUnavailable && !getHeader(event, 'Authorization'))
+    throw createError({ statusCode: 503, statusMessage: AUTH_UNAVAILABLE_MESSAGE })
+
   const { decodedToken } = await verifyAuthToken(event, true)
   const account = await loadAccount(decodedToken.uid)
 
@@ -81,6 +92,9 @@ export async function requireUserId(event: H3Event): Promise<string> {
     throw createError({ statusCode: 401, statusMessage: 'Unauthorized' })
   if (account.status !== 'active')
     throw createError({ statusCode: 403, statusMessage: 'This account has been suspended. Please contact support.' })
+
+  // Same per-user limit as a cookie session (keyed by the verified uid)
+  await enforceUserRateLimit(event, decodedToken.uid)
 
   // Same shape as a cookie session: ownership checks read the database role
   event.context.user = { ...decodedToken, role: account.role }
@@ -94,6 +108,8 @@ export async function requireUserId(event: H3Event): Promise<string> {
  */
 export async function requireAdmin(event: H3Event): Promise<string> {
   const uid = event.context.user?.uid
+  if (!uid && event.context.authUnavailable)
+    throw createError({ statusCode: 503, statusMessage: AUTH_UNAVAILABLE_MESSAGE })
   if (!uid)
     throw createError({ statusCode: 403, statusMessage: FORBIDDEN_MESSAGE })
 

@@ -78,6 +78,13 @@ export async function processVirtualAccountCredit(
     rpcPayload as any,
   )
 
+  // A concurrent delivery of the same webhook won the race: the RPC refused the
+  // reused reference under the wallet lock, so nothing was credited twice
+  if (rpcError && (rpcError.code === '23505' || rpcError.message.includes('Duplicate transaction reference'))) {
+    console.warn(JSON.stringify({ level: 'warn', service: 'webhook-credit', event: 'duplicate_webhook_concurrent', reference }))
+    return { success: true, message: 'Webhook already processed' }
+  }
+
   if (rpcError) {
     console.error(JSON.stringify({ level: 'error', service: 'webhook-credit', event: 'rpc_failed', reference, error: rpcError.message }))
     return { success: false, message: 'Failed to process wallet credit', statusCode: 500 }

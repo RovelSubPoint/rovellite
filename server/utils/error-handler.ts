@@ -1,6 +1,7 @@
 import type { ApiErrorResponse, ApiValidationErrorItem } from './api-response'
 import * as z from 'zod'
 import { apiResponse } from './api-response'
+import { AUTH_UNAVAILABLE_MESSAGE, isAuthServiceUnavailable } from './firebase-errors'
 
 function toErrorCode(issue: { code?: string }) {
   // map this however; this keeps it deterministic.
@@ -48,6 +49,11 @@ export function handleUtilityError(
   // Catch Firebase Admin SDK errors (e.g. auth/email-already-exists)
   if (error instanceof Error && 'code' in error && typeof (error as any).code === 'string') {
     const firebaseErrorCode = (error as any).code
+    // Firebase Admin not initialized / unreachable: a temporary outage, not a bug in the request
+    if (isAuthServiceUnavailable(error)) {
+      console.error(`[error-handler] ${defaultMessage}: auth service unavailable (${firebaseErrorCode})`)
+      return apiResponse.error(AUTH_UNAVAILABLE_MESSAGE, 503)
+    }
     if (
       firebaseErrorCode === 'auth/email-already-exists'
       || firebaseErrorCode === 'auth/phone-number-already-exists'
@@ -65,6 +71,7 @@ export function handleUtilityError(
     return apiResponse.error(
       httpError.statusMessage || httpError.message || defaultMessage,
       httpError.statusCode,
+      httpError.statusCode === 429 ? 'RATE_LIMITED' : undefined,
     )
   }
 

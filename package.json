@@ -18,7 +18,7 @@
     "db:baseline": "node --no-warnings --experimental-strip-types server/database/mark-baseline.ts",
     "db:sync": "pnpm db:migrate && pnpm db:types",
     "typecheck": "nuxt typecheck",
-    "test": "node --no-warnings --experimental-transform-types --import ./server/tests/register.mjs --test server/utils/catalog-taxonomy.test.ts server/tests/checkout-pricing.test.ts server/tests/coralpay-service.test.ts server/tests/fulfill.test.ts server/tests/reconcile.test.ts server/tests/admin-refund.test.ts server/tests/reversal-policy-integration.test.ts server/tests/reversal-policy.test.ts server/tests/auth.test.ts server/tests/session-refresh.test.ts",
+    "test": "node --no-warnings --experimental-transform-types --import ./server/tests/register.mjs --test server/utils/catalog-taxonomy.test.ts server/tests/checkout-pricing.test.ts server/tests/coralpay-service.test.ts server/tests/fulfill.test.ts server/tests/reconcile.test.ts server/tests/admin-refund.test.ts server/tests/reversal-policy-integration.test.ts server/tests/reversal-policy.test.ts server/tests/auth.test.ts server/tests/session-refresh.test.ts server/tests/webhook-credit.test.ts server/tests/rate-limit.test.ts",
     "db:types": "supabase gen types typescript --linked > types/supabase-schema.ts && node --require ./polyfill.cjs ./node_modules/eslint/bin/eslint.js --fix types/supabase-schema.ts"
   },
   "dependencies": {
@@ -42,10 +42,10 @@
     "firebase": "^12.11.0",
     "firebase-admin": "^13.7.0",
     "google-fonts": "^1.0.0",
+    "ioredis": "5.11.1",
     "jspdf": "^4.2.1",
     "maska": "^3.2.0",
     "nuxt": "^4.6.3",
-    "nuxt-api-shield": "1.0.0",
     "postgres": "^3.4.8",
     "tailwindcss": "^4.2.1",
     "ws": "^8.20.1",

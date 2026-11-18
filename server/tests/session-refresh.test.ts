@@ -4,7 +4,7 @@
 // rate-limit entry. Real route and middleware code; Firebase and Supabase are fakes.
 // Run: pnpm test
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import process from 'node:process'
 // eslint-disable-next-line test/no-import-node-test -- vitest is not a dependency; `pnpm test` runs node:test
 import { beforeEach, describe, it } from 'node:test'
 
@@ -22,12 +22,15 @@ let revokedAt: Map<string, number>
 let minted: { idToken: string, expiresIn: number }[]
 let claimsSet: { uid: string, claims: Record<string, unknown> }[]
 let revokeCalls: string[]
+let firebaseDown: boolean
 
 const isRevoked = (t: Issued) => (revokedAt.get(t.uid) ?? -1) > t.issued
 const fail = (code: string) => Object.assign(new Error(code), { code })
 
 ;(globalThis as { __testFirebaseAuth?: unknown }).__testFirebaseAuth = {
   verifyIdToken: async (token: string, checkRevoked: boolean) => {
+    if (firebaseDown)
+      throw fail('app/network-error')
     const t = idTokens.get(token)
     if (!t)
       throw fail('auth/argument-error')
@@ -38,6 +41,8 @@ const fail = (code: string) => Object.assign(new Error(code), { code })
     return { ...t }
   },
   verifySessionCookie: async (cookie: string, checkRevoked: boolean) => {
+    if (firebaseDown)
+      throw fail('app/network-error')
     const s = sessions.get(cookie)
     if (!s)
       throw fail('auth/argument-error')
@@ -106,6 +111,7 @@ const { createApp, createRouter, defineEventHandler, setResponseStatus, toWebHan
 const { errorStatusFromBody } = await import('#server/utils/api-response')
 const { requireUserId } = await import('#server/utils/auth-verifier')
 const { refreshedSessionLifetimeMs, absoluteSessionExpiry } = await import('#server/utils/session')
+const { resetRateLimits } = await import('#server/utils/rate-limit')
 
 const app = createApp({
   onBeforeResponse: (event, response) => {
@@ -114,6 +120,7 @@ const app = createApp({
       setResponseStatus(event, status)
   },
 })
+app.use((await import('#server/middleware/00.rate-limit')).default)
 app.use((await import('#server/middleware/01.auth-refresh')).default)
 app.use((await import('#server/middleware/admin-guard')).default)
 const router = createRouter()
@@ -122,11 +129,17 @@ router.post('/api/auth/logout', (await import('#server/api/auth/logout.post')).d
 // A protected route: who does the server think I am, with which role?
 router.get('/api/me', defineEventHandler(async event => ({ uid: await requireUserId(event), role: event.context.user?.role })))
 router.get('/api/admin/ping', defineEventHandler(() => ({ ok: true })))
+// A public route (catalog): must keep working whatever the session state
+router.get('/api/public', defineEventHandler(() => ({ ok: true })))
+// Rate-limited protected route (same bucket rules as the real /api/checkout)
+router.post('/api/checkout', defineEventHandler(async event => ({ uid: await requireUserId(event) })))
 app.use(router)
 const handler = toWebHandler(app)
 
-async function call(method: string, path: string, opts: { bearer?: string, cookie?: string } = {}) {
+async function call(method: string, path: string, opts: { bearer?: string, cookie?: string, ip?: string } = {}) {
   const headers: Record<string, string> = {}
+  if (opts.ip)
+    headers['x-forwarded-for'] = opts.ip
   if (opts.bearer)
     headers.authorization = `Bearer ${opts.bearer}`
   if (opts.cookie)
@@ -140,9 +153,10 @@ async function call(method: string, path: string, opts: { bearer?: string, cooki
     setCookie,
     cookie: issued || undefined, // undefined when cleared
     cleared: /__session=;/.test(setCookie) && /Max-Age=0/i.test(setCookie),
+    retryAfter: res.headers.get('retry-after'),
   }
 }
-const refresh = (bearer?: string, cookie?: string) => call('POST', '/api/auth/refresh', { bearer, cookie })
+const refresh = (bearer?: string, cookie?: string, ip?: string) => call('POST', '/api/auth/refresh', { bearer, cookie, ip })
 
 const silence = { warn: console.warn, error: console.error }
 
@@ -156,6 +170,8 @@ beforeEach(() => {
   revokeCalls = []
   users = new Map([['user-1', { role: 'user', status: 'active' }], ['admin-1', { role: 'admin', status: 'active' }]])
   lookupFails = false
+  firebaseDown = false
+  resetRateLimits()
   console.warn = () => {}
   console.error = () => {}
 })
@@ -189,9 +205,11 @@ describe('successful refresh', () => {
 
 describe('7-day absolute limit', () => {
   it('refreshing never moves the window: it stays 7 days from the original sign-in', async () => {
-    const first = await refresh(idToken({ signedInAgo: 3 * DAY }))
+    const original = idToken({ signedInAgo: 3 * DAY })
+    const first = await refresh(original)
     // Later the SDK hands over a renewed ID token: same sign-in, same auth_time
     const renewed = idToken({ signedInAgo: 3 * DAY })
+    idTokens.get(renewed)!.auth_time = idTokens.get(original)!.auth_time
     const second = await refresh(renewed, first.cookie)
     assert.equal(second.status, 200)
     assert.equal(second.body.data.absoluteExpiresAt, first.body.data.absoluteExpiresAt)
@@ -358,14 +376,156 @@ describe('database outage', () => {
   })
 })
 
+describe('Firebase unavailable', () => {
+  it('refresh answers 503 and keeps the cookie (not REAUTH_REQUIRED, which signs the user out)', async () => {
+    firebaseDown = true
+    const res = await refresh(idToken(), 'current-cookie')
+    assert.equal(res.status, 503)
+    assert.equal(res.cleared, false)
+    assert.equal(minted.length, 0)
+  })
+
+  it('a session request answers 503 and keeps the cookie; public routes still work', async () => {
+    const { cookie } = await refresh(idToken())
+    firebaseDown = true
+    const me = await call('GET', '/api/me', { cookie })
+    assert.equal(me.status, 503)
+    assert.equal(me.cleared, false)
+    const pub = await call('GET', '/api/public', { cookie })
+    assert.equal(pub.status, 200)
+    assert.equal(pub.cleared, false)
+  })
+
+  it('admin routes answer 503, not 403', async () => {
+    const { cookie } = await refresh(idToken({ uid: 'admin-1', role: 'admin' }))
+    firebaseDown = true
+    assert.equal((await call('GET', '/api/admin/ping', { cookie })).status, 503)
+  })
+
+  it('a Bearer caller gets 503, not 401', async () => {
+    const token = idToken()
+    firebaseDown = true
+    assert.equal((await call('GET', '/api/me', { bearer: token })).status, 503)
+  })
+
+  it('a database outage leaves public routes working', async () => {
+    const { cookie } = await refresh(idToken())
+    lookupFails = true
+    assert.equal((await call('GET', '/api/public', { cookie })).status, 200)
+  })
+})
+
+describe('cookie attributes', () => {
+  it('set: HttpOnly, Secure, SameSite=Lax, Path=/, Max-Age and Expires 30 minutes ahead', async () => {
+    const { setCookie } = await refresh(idToken())
+    for (const attr of [/HttpOnly/i, /Secure/i, /SameSite=Lax/i, /Path=\//, /Max-Age=1800/])
+      assert.match(setCookie, attr)
+    const expires = Date.parse(/Expires=([^;]+)/i.exec(setCookie)![1]!)
+    assert.ok(Math.abs(expires - (Date.now() + 1_800_000)) < 5000, 'Expires matches Max-Age')
+  })
+
+  it('clear: same name, path and flags as when set, already expired', async () => {
+    const { setCookie } = await refresh(undefined, 'old-cookie')
+    for (const attr of [/__session=;/, /HttpOnly/i, /Secure/i, /SameSite=Lax/i, /Path=\//, /Max-Age=0/, /Expires=Thu, 01 Jan 1970/])
+      assert.match(setCookie, attr)
+  })
+})
+
+describe('cross-user safety', () => {
+  it('a cookie of user A cannot be extended with a Bearer token of user B: the new session is B\'s', async () => {
+    users.set('user-2', { role: 'user', status: 'active' })
+    const a = await refresh(idToken({ uid: 'user-1', signedInAgo: 6 * DAY }))
+    const tokenB = idToken({ uid: 'user-2', signedInAgo: 60 })
+    const res = await refresh(tokenB, a.cookie)
+    assert.equal(res.status, 200)
+    assert.equal(minted.at(-1)!.idToken, tokenB, 'minted from B\'s own token only')
+    assert.equal((await call('GET', '/api/me', { cookie: res.cookie })).body.uid, 'user-2')
+    // B's window, not A's: A's 7-day deadline was not carried over or extended
+    assert.notEqual(res.body.data.absoluteExpiresAt, a.body.data.absoluteExpiresAt)
+  })
+
+  it('admin-guard cannot be bypassed with path variants', async () => {
+    const { cookie } = await refresh(idToken())
+    for (const path of ['/api/admin/ping', '/api/admin/ping?x=1', '/api/admin/ping/', '/api//admin/ping', '/api/ADMIN/ping', '/api/%61dmin/ping']) {
+      const res = await call('GET', path, { cookie })
+      assert.notEqual(res.status, 200, `${path} must not reach the admin handler`)
+    }
+  })
+})
+
 describe('rate limiting', () => {
-  it('POST /api/auth/refresh has a per-IP limit in nuxtApiShield', () => {
-    const config = readFileSync(new URL('../../nuxt.config.ts', import.meta.url), 'utf8')
-    const entry = /\{ path: '\/api\/auth\/refresh', max: (\d+), duration: (\d+), ban: (\d+) \}/.exec(config)
-    assert.ok(entry, 'refresh route is listed in nuxtApiShield.routes')
-    const [, max, duration, ban] = entry.map(Number)
-    assert.ok(max! > 0 && max! <= 30, `max ${max} per window`)
-    assert.equal(duration, 60)
-    assert.ok(ban! >= 60)
+  // Every client here shares one IP, as customers behind a carrier NAT do
+  const withVercel = async (fn: () => Promise<void>) => {
+    process.env.VERCEL = '1'
+    try {
+      await fn()
+    }
+    finally {
+      delete process.env.VERCEL
+    }
+  }
+
+  it('refresh: 10 per user per minute, then 429 RATE_LIMITED with Retry-After, cookie kept', async () => {
+    for (let i = 0; i < 10; i++)
+      assert.equal((await refresh(idToken())).status, 200, `refresh ${i + 1}`)
+    const res = await refresh(idToken(), 'current-cookie')
+    assert.equal(res.status, 429)
+    assert.equal(res.body.error, 'RATE_LIMITED')
+    assert.ok(Number(res.retryAfter) > 0 && Number(res.retryAfter) <= 60)
+    assert.equal(res.cleared, false, 'a 429 is not a sign-out')
+  })
+
+  it('users sharing one IP have separate quotas', async () => {
+    await withVercel(async () => {
+      users.set('user-2', { role: 'user', status: 'active' })
+      for (let i = 0; i < 10; i++)
+        await refresh(idToken({ uid: 'user-1' }), undefined, '102.89.1.1')
+      assert.equal((await refresh(idToken({ uid: 'user-1' }), undefined, '102.89.1.1')).status, 429)
+      assert.equal((await refresh(idToken({ uid: 'user-2' }), undefined, '102.89.1.1')).status, 200, 'neighbour not blocked')
+    })
+  })
+
+  it('a limit on one route never blocks another (no IP-wide ban)', async () => {
+    const { cookie } = await refresh(idToken())
+    for (let i = 0; i < 12; i++)
+      await refresh(idToken())
+    assert.equal((await refresh(idToken())).status, 429)
+    assert.equal((await call('POST', '/api/checkout', { cookie })).status, 200)
+    assert.equal((await call('GET', '/api/public', { cookie })).status, 200)
+  })
+
+  it('the per-user limit applies to cookie sessions and Bearer callers alike', async () => {
+    const { cookie } = await refresh(idToken())
+    for (let i = 0; i < 20; i++)
+      assert.equal((await call('POST', '/api/checkout', i % 2 ? { cookie } : { bearer: idToken() })).status, 200)
+    assert.equal((await call('POST', '/api/checkout', { cookie })).status, 429)
+    assert.equal((await call('POST', '/api/checkout', { bearer: idToken() })).status, 429)
+  })
+
+  it('a forged or rejected token does not spend the user\'s quota', async () => {
+    for (let i = 0; i < 15; i++)
+      await refresh('forged-token')
+    assert.equal((await refresh(idToken())).status, 200)
+  })
+
+  it('the per-IP limit still stops a flood from one address', async () => {
+    await withVercel(async () => {
+      for (let i = 0; i < 300; i++)
+        await call('POST', '/api/auth/refresh', { ip: '41.58.0.9' })
+      const res = await call('POST', '/api/auth/refresh', { ip: '41.58.0.9', bearer: idToken() })
+      assert.equal(res.status, 429)
+      assert.equal(minted.length, 0, 'refused before any Firebase work')
+      assert.equal((await refresh(idToken(), undefined, '41.58.0.10')).status, 200, 'other addresses unaffected')
+    })
+  })
+
+  it('a trailing or doubled slash shares the route\'s bucket', async () => {
+    await withVercel(async () => {
+      for (let i = 0; i < 100; i++) {
+        for (const path of ['/api/auth/refresh', '/api/auth/refresh/', '//api/auth/refresh'])
+          await call('POST', path, { ip: '41.58.0.11' })
+      }
+      assert.equal((await call('POST', '/api/auth/refresh', { ip: '41.58.0.11' })).status, 429)
+    })
   })
 })

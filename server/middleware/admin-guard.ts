@@ -7,6 +7,9 @@ export default defineEventHandler(async (event) => {
   if (!event.path.startsWith('/api/admin/'))
     return
 
+  if (event.context.authUnavailable)
+    return apiResponse.error('Sign-in is temporarily unavailable. Please try again shortly.', 503)
+
   // Fast reject on the cookie's role claim, then confirm against the database:
   // the claim can be stale (e.g. a demoted admin's cookie), the DB is the source of truth.
   if (event.context.user?.role !== 'admin')
