@@ -136,16 +136,24 @@ async function deleteAvatar() {
   }
 }
 
-async function onSubmit(event: FormSubmitEvent<Schema>) {
-  console.warn(event.data)
-}
+// Static for now: choosing a theme only updates the selected card
+const themes = [
+  { value: 'system', label: 'System', icon: 'i-lucide-monitor' },
+  { value: 'light', label: 'Light', icon: 'i-lucide-sun' },
+  { value: 'dark', label: 'Dark', icon: 'i-lucide-moon' },
+]
+const selectedTheme = ref('system')
+
+// async function onSubmit(event: FormSubmitEvent<Schema>) {
+//   console.warn(event.data)
+// }
 </script>
 
 <template>
   <main class="bg-white rounded-[20px]">
     <!-- header/profile img -->
     <div class="">
-      <UForm :schema="schema" :state="state" class="" @submit="onSubmit">
+      <!-- <UForm :schema="schema" :state="state" class="" @submit="onSubmit"> -->
         <div
           class="p-4 flex md:justify-center relative items-center rounded-[20px] h-40 md:h-45 bg-[linear-gradient(to_bottom,#DBF4FF_60%,#fff_40%)] sm:bg-[linear-gradient(to_bottom,#DBF4FF_70%,#fff_30%)]"
         >
@@ -182,39 +190,64 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
         </div>
         <section class="flex flex-col gap-4 md:flex-row px-4 md:px-7 mb-2">
           <div class="flex-1">
-            <h2 class="text-[#1D1C1C] text-[18px] md:text-[24px] font-bold leading-[30px] mb-4">
+            <div class="mb-4">
+              <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5 mb-4">
               Account
             </h2>
-            <UFormField label="Name" :ui="{ label: 'text-[#1A1F24] text-[18px] leading-[150%] tracking-[2%] font-semibold' }">
-              <p class="text-[#34383D] md:text-[18px]">
+            <UFormField label="Full name" class="mb-4" :ui="{ label: 'text-[#1A1F24] text-[16px] leading-[150%] tracking-[2%]' }">
+              <p class="text-[#34383D] md:text-[16px] capitalize">
                 {{ store.userProfile?.full_name }}
               </p>
             </UFormField>
-            <UFormField label="Email" :ui="{ label: 'text-[#1A1F24] text-[18px] leading-[150%] tracking-[2%] font-semibold' }">
-              <p class="text-[#34383D] md:text-[18px]">
+            <UFormField label="Email" :ui="{ label: 'text-[#1A1F24] text-[16px] leading-[150%] tracking-[2%]' }">
+              <p class="text-[#34383D] md:text-[16px]">
                 {{ store.userProfile?.email }}
               </p>
             </UFormField>
+            </div>
 
-            <h2 class="text-[#1D1C1C] text-[18px] md:text-[24px] font-bold leading-[30px] mt-4 mb-4">
+            <div class="mb-4">
+              <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5 mt-4 mb-4">
               Change Password
             </h2>
-            <div class="space-y-4 max-w-[485px]">
-              <UFormField label="Add Current Password" :ui="{ label: 'text-[#34383D] text-[18px]' }">
-                <UInput size="xl" type="password" class="w-full" :ui="{ base: 'rounded-[5px]' }" />
+            <div class="space-y-4 max-w-100">
+              <UFormField label="Add Current Password" :ui="{ label: 'text-[#34383D] text-[16px]' }">
+                <UInput type="password" class="w-full" :ui="{ base: 'rounded-[5px]' }" />
               </UFormField>
-              <UFormField label="New Password" :ui="{ label: 'text-[#34383D] text-[18px]' }">
-                <UInput size="xl" type="password" class="w-full" :ui="{ base: 'rounded-[5px]' }" />
+              <UFormField label="New Password" :ui="{ label: 'text-[#34383D] text-[16px]' }">
+                <UInput type="password" class="w-full" :ui="{ base: 'rounded-[5px]' }" />
               </UFormField>
-              <UFormField label="Re-enter New Password" :ui="{ label: 'text-[#34383D] text-[18px]' }">
-                <UInput size="xl" type="password" class="w-full" :ui="{ base: 'rounded-[5px]' }" />
+              <UFormField label="Re-enter New Password" :ui="{ label: 'text-[#34383D] text-[16px]' }">
+                <UInput type="password" class="w-full" :ui="{ base: 'rounded-[5px]' }" />
               </UFormField>
+            </div>
+            </div>
+
+            <div class="mb-4">
+              <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5">
+              Appearance
+            </h2>
+            <UFormField label="Theme" :ui="{ label: 'text-[#34383D] text-[16px]' }">
+              <URadioGroup
+                v-model="selectedTheme" :items="themes" variant="card" indicator="hidden" orientation="horizontal"
+                :ui="{
+                  fieldset: 'grid grid-cols-3 gap-3',
+                  item: 'relative justify-center p-4 border-default rounded-xl cursor-pointer transition not-has-data-[state=checked]:hover:border-indigo-300 has-data-[state=checked]:border-indigo-600 has-data-[state=checked]:bg-indigo-50 has-data-[state=checked]:text-indigo-600 has-focus-visible:ring-2 has-focus-visible:ring-indigo-300',
+                  label: 'flex flex-col items-center gap-2 text-inherit cursor-pointer',
+                }"
+              >
+                <template #label="{ item }">
+                  <UIcon :name="item.icon" class="size-6" />
+                  <span class="text-sm font-medium">{{ item.label }}</span>
+                </template>
+              </URadioGroup>
+            </UFormField>
             </div>
           </div>
 
           <UButton type="submit" label="Update" color="primary" size="xl" class="rounded-full md:text-[24px] font-bold md:px-10 size-fit" />
         </section>
-      </UForm>
+      <!-- </UForm> -->
 
       <UModal
         v-model:open="deleteModalOpen" title="Remove profile picture?"
