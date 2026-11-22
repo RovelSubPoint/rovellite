@@ -194,9 +194,9 @@ const firstName = parts[0]
               >
                 <UButton
                   :avatar="{
-                    // src: store.userProfile?.avatar_url,
-                    loading: 'lazy',
+                    src: store.userProfile?.avatar_url ?? undefined,
                     icon: 'i-lucide-circle-user-round',
+                    loading: 'lazy',
                     size: 'md',
                   }"
                   size="md"

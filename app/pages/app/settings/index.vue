@@ -4,6 +4,8 @@ import * as z from 'zod'
 import { useProfileStore } from '@/stores/profile'
 
 const store = useProfileStore()
+const toast = useToast()
+
 definePageMeta({
   title: 'Settings',
   layout: 'dashboard-layout',
@@ -38,9 +40,9 @@ const schema = z.object({
     })
     .refine(
       file =>
-        new Promise((_resolve) => {
-          const reader = new FileReader()
-          reader.onload = (e) => {
+      new Promise((_resolve) => {
+        const reader = new FileReader()
+        reader.onload = (e) => {
             const img = new Image()
             img.onload = () => {
             }
@@ -48,17 +50,90 @@ const schema = z.object({
           }
           reader.readAsDataURL(file)
         }),
-    ),
-})
-
-type Schema = z.output<typeof schema>
-
-const state = reactive<Partial<Schema>>({
-  avatar: undefined,
-})
+      ),
+    })
+    
+    type Schema = z.output<typeof schema>
+      
+      const state = reactive<Partial<Schema>>({
+        avatar: undefined,
+      })
+      const uploading = ref(false);
 
 function createObjectUrl(file: File): string {
   return URL.createObjectURL(file)
+}
+
+async function uploadAvatar() {
+if (!state.avatar)
+  return
+
+uploading.value = true
+try {
+  const formData = new FormData()
+  formData.append('avatar', state.avatar)
+
+  const res = await $fetch('/api/user/avatar', {
+    method: 'POST',
+    body: formData,
+  })
+
+  if (!res.success) {
+    throw new Error(res.message || 'Failed to upload avatar')
+  }
+
+  await store.fetchProfile()
+  state.avatar = undefined
+
+  toast.add({ title: 'Profile picture updated', color: 'success' })
+} catch (err: any) {
+    toast.add({
+      title: 'Upload failed',
+description: err?.data?.message ?? err?.message ?? 'Something went wrong',      color: 'error',
+    })
+  }
+  finally {
+    uploading.value = false
+  }
+}
+
+// Users without an uploaded picture get a generated ui-avatars.com image
+// (server/utils/avatar.ts), so only offer removal for a real upload.
+const hasCustomAvatar = computed(() => {
+  const url = store.userProfile?.avatar_url
+  return !!url && !url.startsWith('https://ui-avatars.com/')
+})
+
+const deleteModalOpen = ref(false)
+const deleting = ref(false)
+
+async function deleteAvatar() {
+  deleting.value = true
+  try {
+    const res = await $fetch('/api/user/avatar', { method: 'DELETE' })
+
+    // The API returns error envelopes with HTTP 200, so check success explicitly
+    if (!res.success) {
+      throw new Error(res.message || 'Failed to remove avatar')
+    }
+
+    if (store.userProfile) {
+      store.userProfile.avatar_url = res.data.avatarUrl
+    }
+    deleteModalOpen.value = false
+
+    toast.add({ title: 'Profile picture removed', color: 'success' })
+  }
+  catch (err: any) {
+    toast.add({
+      title: 'Could not remove picture',
+      description: err?.data?.message ?? err?.message ?? 'Something went wrong',
+      color: 'error',
+    })
+  }
+  finally {
+    deleting.value = false
+  }
 }
 
 async function onSubmit(event: FormSubmitEvent<Schema>) {
@@ -82,7 +157,7 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
             >
               <div class="relative w-fit">
                 <UAvatar
-                  :src="state.avatar ? createObjectUrl(state.avatar) : undefined" icon="i-lucide-image"
+                  :src="state.avatar ? createObjectUrl(state.avatar) : (store.userProfile?.avatar_url ?? undefined)" icon="i-lucide-image"
                   width="200" height="200" class="w-25 h-25 border-[1.5px] border-primary"
                 />
                 <UButton
@@ -90,12 +165,18 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
                   class="absolute top-1/2 -right-2 rounded-full text-primary shadow bg-white" @click="open()"
                 />
               </div>
+              <UButton v-if="state.avatar" label="Upload" color="primary" size="sm" class="mt-2" @click="uploadAvatar()" :loading="uploading" />
 
               <p v-if="state.avatar" class="text-xs text-muted mt-1.5">
                 {{ state.avatar.name }}
 
                 <UButton label="Remove" color="error" variant="link" size="xs" class="p-0" @click="removeFile()" />
               </p>
+
+              <UButton
+                v-else-if="hasCustomAvatar" label="Remove photo" icon="i-lucide-trash" color="error" variant="link"
+                size="xs" class="p-0 mt-1.5" @click="deleteModalOpen = true"
+              />
             </UFileUpload>
           </UFormField>
         </div>
@@ -134,6 +215,17 @@ async function onSubmit(event: FormSubmitEvent<Schema>) {
           <UButton type="submit" label="Update" color="primary" size="xl" class="rounded-full md:text-[24px] font-bold md:px-10 size-fit" />
         </section>
       </UForm>
+
+      <UModal
+        v-model:open="deleteModalOpen" title="Remove profile picture?"
+        description="Your picture will be replaced with the default avatar." :dismissible="!deleting"
+        :close="!deleting" :ui="{ footer: 'justify-end' }"
+      >
+        <template #footer>
+          <UButton label="Cancel" color="neutral" variant="outline" :disabled="deleting" @click="deleteModalOpen = false" />
+          <UButton label="Remove" color="error" :loading="deleting" @click="deleteAvatar()" />
+        </template>
+      </UModal>
     </div>
   </main>
 </template>
