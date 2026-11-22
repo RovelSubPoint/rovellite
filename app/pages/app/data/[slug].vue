@@ -219,13 +219,36 @@ function slideProps(item: Slide) {
         <component :is="slideComponents[item.type]" v-bind="slideProps(item)" />
       </UCarousel>
     </section>
-    <!-- <UButton icon="i-lucide-arrow-left" to="/app/data" variant="outline" class="hidden md:inline-block" :ui="{ base: 'bg-secondary/10 ring-secondary/25 text-primary hover:bg-primary/25' }" /> -->
     <!-- Loading Skeleton when data is fetching from the API -->
-    <div v-if="status === 'pending'" class="">
-      <SlugSkeleton />
+    <div v-if="status === 'pending'" class="max-w-200 mx-auto border">
+      <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
+        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
+          <USkeleton class="w-full h-8" />
+          <USkeleton class="w-8 h-8" />
+        </div>
+        <div class="w-full sm:max-w-lg mx-auto">
+          <div class="">
+            <p class="mb-4">
+              <USkeleton class="w-24 h-5" />
+            </p>
+          </div>
+          <div class="flex gap-4 mb-3">
+            <USkeleton class="w-12 h-6" />
+            <USkeleton class="w-12 h-6" />
+            <USkeleton class="w-12 h-6" />
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+            <USkeleton class="w-full h-20" />
+            <USkeleton class="w-full h-20" />
+            <USkeleton class="w-full h-20" />
+            <USkeleton class="w-full h-20" />
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div v-if="error">
+    <div v-else-if="error">
       {{ error }}
       <UButton variant="outline" @click="refreshsub()">
         Retry
@@ -252,10 +275,6 @@ function slideProps(item: Slide) {
             </UDropdownMenu>
           </div>
         </div>
-        <!-- <div class="mb-4 border border-indigo-400">
-          <pre>{{ subplans }}</pre>
-          <p>{{ error }}</p>
-        </div>  -->
 
         <div class="w-full sm:max-w-lg mx-auto">
           <div class="">
@@ -265,12 +284,6 @@ function slideProps(item: Slide) {
             <UTabs :items="dataItemsTab" variant="link" class="w-full mb-2.5">
               <template #weekly>
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-2">
-                  <!-- <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
-                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3 text-black">
-                      <p>{{ plans.name }}</p>
-                      <p>{{ plans.price }}</p>
-                    </div>
-                  </UButton> -->
                   plans for weekly data here
                 </div>
               </template>

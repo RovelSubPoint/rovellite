@@ -40,7 +40,7 @@ const Billers = computed(() => data.value?.data ?? [])
 </script>
 
 <template>
-  <main class="">
+  <main>
     <!-- Loading Skeleton when data is fetching from the API -->
     <div v-if="status === 'pending'" class="min-h-full">
       <UPageGrid class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-3 gap-y-4 md:gap-x-5 md:gap-y-7">
