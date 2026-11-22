@@ -5,6 +5,7 @@ import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 
 import { z } from 'zod'
 
+import { normalizeNgMobile } from '#shared/validations/phone'
 import EarnSlide from '@/components/slides/EarnSlide.vue'
 import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
@@ -18,6 +19,7 @@ interface SubscriptionPlan {
   productType: string
   serviceProvider: string
   billerSlug: string
+  image: string
 }
 
 interface SubscriptionPlansResponse {
@@ -63,13 +65,25 @@ const open = ref(false)
 const showSuccess = ref(false)
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 
+// Same rule the server applies at checkout; the output is the local 0803xxxxxxx form
+const phoneSchema = z.string().trim().min(1, 'Enter a phone number to continue').transform((value, ctx) => {
+  const phone = normalizeNgMobile(value)
+  if (!phone) {
+    ctx.addIssue({ code: 'custom', message: 'Enter a valid Nigerian mobile number, e.g. 08031234567' })
+    return z.NEVER
+  }
+  return phone
+})
+
+const amountSchema = z
+  .number({ error: 'Enter an amount' })
+  .int('Amount must be a whole number')
+  .min(50, 'Minimum is ₦50')
+  .max(200_000, 'Maximum is ₦200,000')
+
 const formSchema = z.object({
-  amount: z
-    .number({ error: 'Enter an amount' })
-    .int('Amount must be a whole number')
-    .min(50, 'Minimum is ₦50')
-    .max(200_000, 'Maximum is ₦200,000'),
-  phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
+  amount: amountSchema,
+  phoneNumber: phoneSchema,
 })
 
 type Schema = z.output<typeof formSchema>
@@ -79,19 +93,49 @@ const state = reactive<Partial<Schema>>({
   phoneNumber: '',
 })
 
-function cart() {
-  cartStore.addToCart({
-    planId: selectedPlan.value?.id ?? '',
-    targetIdentifier: state.phoneNumber ?? '',
-    amount: state.amount ?? 0,
-  })
+const phoneResult = computed(() => phoneSchema.safeParse(state.phoneNumber))
+const showPhoneError = ref(false) // hidden until the customer leaves the field or tries to continue
+const phoneError = computed(() =>
+  showPhoneError.value && !phoneResult.value.success ? phoneResult.value.error.issues[0]?.message : undefined,
+)
 
-  console.warn('plan id:', selectedPlan.value?.id)
-  console.warn('amount :', state.amount)
-  console.warn('phone:', state.phoneNumber)
+// Returns the valid number, or shows why it can't be used
+function checkPhone() {
+  showPhoneError.value = true
+  if (phoneResult.value.success)
+    return phoneResult.value.data
+
+  toast.add({ title: phoneError.value, color: 'error' })
+  return null
 }
 
-const { data, refresh: _refreshsub } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
+const amountResult = computed(() => amountSchema.safeParse(state.amount))
+const showAmountError = ref(false)
+const amountError = computed(() =>
+  showAmountError.value && !amountResult.value.success ? amountResult.value.error.issues[0]?.message : undefined,
+)
+
+// Returns the valid amount, or shows why it can't be used
+function checkAmount() {
+  showAmountError.value = true
+  if (amountResult.value.success)
+    return amountResult.value.data
+
+  toast.add({ title: amountError.value, color: 'error' })
+  return null
+}
+
+const canProceed = computed(() => phoneResult.value.success && amountResult.value.success)
+
+function cart(phoneNumber: string, amount: number) {
+  cartStore.addToCart({
+    planId: selectedPlan.value?.id ?? '',
+    targetIdentifier: phoneNumber,
+    amount,
+  })
+}
+
+const { data, refresh: _refreshsub, status, error } = useLazyFetch<SubscriptionPlansResponse>('/api/subscription-plans', {
   query: {
     biller: route.params.slug,
     productType: 'airtime',
@@ -114,6 +158,8 @@ function openPlan(plan: SubscriptionPlan) {
 function onNext() {
   if (!airtimeOffer.value)
     return // narrows to `SubscriptionPlan`
+  if (!checkPhone() || !checkAmount())
+    return
   openPlan(airtimeOffer.value)
 }
 
@@ -137,18 +183,25 @@ const itemsTiles = plans.map(p => ({
 const loading = ref(false)
 
 async function itemToCart(selectedItem: SubscriptionPlan) {
+  const phoneNumber = checkPhone()
+  if (!phoneNumber)
+    return
+  const amount = checkAmount()
+  if (!amount)
+    return
+
   loading.value = true
   try {
     await $fetch('/api/cart/validate', {
       method: 'POST',
       body: {
         subscriptionPlanId: selectedItem.id,
-        targetIdentifier: state.phoneNumber,
-        amount: state.amount,
+        targetIdentifier: phoneNumber,
+        amount,
       },
     })
 
-    cart() // push to cart store now that validation passed
+    cart(phoneNumber, amount) // push to cart store now that validation passed
     open.value = false
   }
   catch (err) {
@@ -247,19 +300,45 @@ function slideProps(item: Slide) {
       </UCarousel>
     </section>
 
-    <section class="max-w-200 mx-auto">
+    <!-- Loading skeleton while the airtime plan is being fetched -->
+    <div v-if="status === 'pending'" class="max-w-200 mx-auto">
       <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
+        <!-- phone number + beneficiaries -->
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
-          <UInput
-            v-model="state.phoneNumber"
-            :avatar="{
-              src: '/images/rs-placeholder.png',
-              loading: 'lazy',
-            }"
-            size="xl" class="w-full"
-            variant="outline"
-            placeholder="Enter Phone Number"
-          />
+          <USkeleton class="w-full h-10" />
+          <USkeleton class="w-8 h-8 shrink-0" />
+        </div>
+        <div class="w-full sm:max-w-lg mx-auto">
+          <USkeleton class="w-36 h-5 mb-4" />
+          <!-- amount tiles -->
+          <div class="grid grid-cols-4 gap-3 mb-4">
+            <USkeleton v-for="tile in 8" :key="tile" class="w-full h-18 rounded-lg" />
+          </div>
+          <!-- amount input + next button -->
+          <div class="flex gap-4 justify-between items-center">
+            <USkeleton class="w-48 h-8" />
+            <USkeleton class="w-14 h-8" />
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <section v-else class="max-w-200 mx-auto">
+      <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
+        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-start mb-4">
+          <UFormField :error="phoneError" class="w-full">
+            <UInput
+              v-model="state.phoneNumber"
+              :avatar="{
+                src: airtimeOffer?.image ?? '/images/rs-placeholder.png',
+                loading: 'lazy',
+              }"
+              size="xl" class="w-full"
+              variant="outline"
+              placeholder="Enter Phone Number" type="tel"
+              @blur="showPhoneError = !!state.phoneNumber"
+            />
+          </UFormField>
           <div>
             <UDropdownMenu :items="beneficiaries">
               <UButton icon="i-lucide-user-round" color="neutral" variant="outline" />
@@ -288,12 +367,16 @@ function slideProps(item: Slide) {
               class="mb-4 text-primary"
             />
           </div>
-          <div class="flex gap-4 justify-between items-center">
-            <UInput
-              v-model="state.amount" :ui="{
-                base: 'rounded-none border-0 ring-0 outline-0 border-b border-accented focus:border-primary focus-visible:border-primary',
-              }" icon="i-lucide-hash" variant="none" class="rounded-none outline-none border-none" placeholder="100-200,000"
-            />
+          <div class="flex gap-4 justify-between items-start">
+            <UFormField :error="amountError">
+              <UInput
+                v-model="state.amount" :ui="{
+                  base: 'rounded-none border-0 ring-0 outline-0 border-b border-accented focus:border-primary focus-visible:border-primary',
+                }" icon="i-lucide-hash" variant="none" class="rounded-none outline-none border-none" placeholder="50 - 200,000"
+                type="number" inputmode="numeric" min="50" max="200000"
+                @blur="showAmountError = !!state.amount"
+              />
+            </UFormField>
             <UButton @click="onNext()">
               Next
             </UButton>
@@ -303,7 +386,7 @@ function slideProps(item: Slide) {
                 <div class="flex justify-between items-center">
                   <h4>Service Provider</h4>
                   <span class="flex items-center gap-2">
-                    <NuxtImg src="/images/rs-placeholder.png" class="w-10 h-10" alt="placeholder" />
+                    <NuxtImg :src="plan?.image ?? '/images/rs-placeholder.png'" class="w-10 h-10" alt="provider logo" />
                     <p class="text-[#676A6D] font-bold">Airtime</p>
                   </span>
                 </div>
@@ -316,7 +399,7 @@ function slideProps(item: Slide) {
                 <div class="flex justify-between items-center">
                   <h4>Phone Number</h4>
                   <h4 class="text-[#676A6D] font-bold">
-                    {{ state.phoneNumber }}
+                    {{ phoneResult.success ? phoneResult.data : state.phoneNumber }}
                   </h4>
                 </div>
                 <div class="flex justify-between items-center">
@@ -346,14 +429,14 @@ function slideProps(item: Slide) {
                 </div>
                 <div class="flex sm:items-start gap-4">
                   <UButton
-                    :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :label="loading ? 'Adding...' : 'Add to Cart'"
+                    :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :disabled="loading || !canProceed" :label="loading ? 'Adding...' : 'Add to Cart'"
                     @click="plan && itemToCart(plan)"
                   />
                   <UButton
                     class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold"
                     size="xl"
                     :loading="isPaying"
-                    :disabled="isPaying"
+                    :disabled="isPaying || !canProceed"
                     :label="isPaying ? 'Processing' : 'Pay Now'"
                     @click="plan && payNow(plan)"
                   />

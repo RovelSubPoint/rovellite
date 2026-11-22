@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import type { BillersApiResponse } from '#shared/types/client-biller'
+
 definePageMeta({
   title: 'TV/Decoders',
   layout: 'dashboard-layout',
@@ -6,29 +8,7 @@ definePageMeta({
   keepalive: true,
 })
 
-interface Biller {
-  id: string
-  name: string
-  slug: string
-  group_slug: string
-  category: string
-  skip_validation: boolean
-  handle_with_product_code: boolean
-  is_restricted: boolean
-  is_active: boolean
-  coralpay_biller_id: number
-  created_at: string
-  updated_at: string
-}
-
-interface BillersResponse {
-  success: boolean
-  message: string
-  data: Biller[]
-  timestamp: string
-}
-
-const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersResponse>('/api/billers', {
+const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersApiResponse>('/api/billers', {
   key: 'tv decoders',
   // immediate: !!getUser(),
   watch: false,
@@ -74,7 +54,6 @@ console.warn('PayTvBillers', PayTvBillers.value)
           :to="{
             path: `/app/tvDecoders/${provider.slug}`,
             query: {
-              billerId: provider.coralpay_biller_id,
               category: provider.category,
               name: provider.name,
             },
@@ -82,7 +61,7 @@ console.warn('PayTvBillers', PayTvBillers.value)
           class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors overflow-hidden text-ellipsis"
         >
           <div class="flex gap-2 flex-col items-center">
-            <NuxtImg src="/images/rs-placeholder.png" alt="rs placeholder" class="object-contain w-12 h-12 md:w-24 md:h-24" />
+            <NuxtImg :src="provider.image" :alt="`${provider.name} logo`" class="object-contain w-12 h-12 md:w-24 md:h-24" />
             <h2 class="w-full text-[14px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%] truncate text-center">
               {{ provider.name.toUpperCase() }}
             </h2>

@@ -19,6 +19,7 @@ interface SubscriptionPlan {
   isVariableAmount: boolean
   serviceProvider: string
   billerSlug: string
+  image: string
 }
 
 interface SubscriptionPlansResponse {
@@ -223,7 +224,7 @@ function cart() {
         <div class="flex gap-4 md:gap-8 items-center">
           <NuxtImg
             v-if="route.params.slug"
-            src="/images/rs-placeholder.png"
+            :src="tvPlans[0]?.image ?? '/images/rs-placeholder.png'"
             class="rounded-full w-15 h-15 border border-primary"
             alt="provider logo"
           />
@@ -276,7 +277,7 @@ function cart() {
                 <div class="flex justify-between items-center">
                   <h4>Service Provider</h4>
                   <span class="flex items-center gap-2">
-                    <NuxtImg src="/images/rs-placeholder.png" class="w-10 h-10" alt="placeholder" />
+                    <NuxtImg :src="plan?.image ?? '/images/rs-placeholder.png'" class="w-10 h-10" alt="provider logo" />
                     <p class="text-[#676A6D] font-bold">TV/Decoder</p>
                   </span>
                 </div>
