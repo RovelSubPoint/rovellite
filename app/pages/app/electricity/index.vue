@@ -61,8 +61,7 @@ const availableDiscos = computed(() => data.value?.data ?? [])
           v-for="discos in availableDiscos"
           :key="discos.slug"
           :to="{
-            path: `/`,
-            // work on these link here
+            path: `/app/electricity/${discos.slug}`,
             query: {
               category: discos.category,
               name: discos.name,
@@ -73,7 +72,7 @@ const availableDiscos = computed(() => data.value?.data ?? [])
           <span class="rounded-lg sm:p-2 flex items-center justify-center w-15 h-9.5 sm:w-20 sm:h-12.5">
             <NuxtImg :src="discos.image" :alt="`${discos.name} logo`" class="object-contain" />
           </span>
-          <h2 class="hidden sm:inline-block text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%]">
+          <h2 class="w-full truncate text-[12px] sm:text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%]">
             {{ discos.name.toUpperCase() }}
           </h2>
         </NuxtLink>

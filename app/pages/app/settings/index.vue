@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { FormSubmitEvent } from '@nuxt/ui'
 import * as z from 'zod'
 import { useProfileStore } from '@/stores/profile'
 
@@ -27,7 +26,7 @@ function formatBytes(bytes: number, decimals = 2) {
   return `${Number.parseFloat((bytes / k ** i).toFixed(dm))} ${sizes[i]}`
 }
 
-const schema = z.object({
+const _schema = z.object({
   avatar: z
     .instanceof(File, {
       message: 'Please select an image file.',
@@ -40,9 +39,9 @@ const schema = z.object({
     })
     .refine(
       file =>
-      new Promise((_resolve) => {
-        const reader = new FileReader()
-        reader.onload = (e) => {
+        new Promise((_resolve) => {
+          const reader = new FileReader()
+          reader.onload = (e) => {
             const img = new Image()
             img.onload = () => {
             }
@@ -50,46 +49,48 @@ const schema = z.object({
           }
           reader.readAsDataURL(file)
         }),
-      ),
-    })
-    
-    type Schema = z.output<typeof schema>
-      
-      const state = reactive<Partial<Schema>>({
-        avatar: undefined,
-      })
-      const uploading = ref(false);
+    ),
+})
+
+type Schema = z.output<typeof _schema>
+
+const state = reactive<Partial<Schema>>({
+  avatar: undefined,
+})
+const uploading = ref(false)
 
 function createObjectUrl(file: File): string {
   return URL.createObjectURL(file)
 }
 
 async function uploadAvatar() {
-if (!state.avatar)
-  return
+  if (!state.avatar)
+    return
 
-uploading.value = true
-try {
-  const formData = new FormData()
-  formData.append('avatar', state.avatar)
+  uploading.value = true
+  try {
+    const formData = new FormData()
+    formData.append('avatar', state.avatar)
 
-  const res = await $fetch('/api/user/avatar', {
-    method: 'POST',
-    body: formData,
-  })
+    const res = await $fetch('/api/user/avatar', {
+      method: 'POST',
+      body: formData,
+    })
 
-  if (!res.success) {
-    throw new Error(res.message || 'Failed to upload avatar')
+    if (!res.success) {
+      throw new Error(res.message || 'Failed to upload avatar')
+    }
+
+    await store.fetchProfile()
+    state.avatar = undefined
+
+    toast.add({ title: 'Profile picture updated', color: 'success' })
   }
-
-  await store.fetchProfile()
-  state.avatar = undefined
-
-  toast.add({ title: 'Profile picture updated', color: 'success' })
-} catch (err: any) {
+  catch (err: any) {
     toast.add({
       title: 'Upload failed',
-description: err?.data?.message ?? err?.message ?? 'Something went wrong',      color: 'error',
+      description: err?.data?.message ?? err?.message ?? 'Something went wrong',
+      color: 'error',
     })
   }
   finally {
@@ -154,44 +155,44 @@ const selectedTheme = ref('system')
     <!-- header/profile img -->
     <div class="">
       <!-- <UForm :schema="schema" :state="state" class="" @submit="onSubmit"> -->
-        <div
-          class="p-4 flex md:justify-center relative items-center rounded-[20px] h-40 md:h-45 bg-[linear-gradient(to_bottom,#DBF4FF_60%,#fff_40%)] sm:bg-[linear-gradient(to_bottom,#DBF4FF_70%,#fff_30%)]"
-        >
-          <UButton label="Delete Account" variant="ghost" trailing-icon="i-lucide-trash" class="text-[#01060C] absolute top-3 right-2 md:top-5 md:right-5" :ui="{ label: 'text-[14px] md:text-[20px] tracking-[2%] leading-[150%] text-normal' }" />
-          <UFormField name="avatar" class="h-fit">
-            <UFileUpload
-              v-slot="{ open, removeFile }" v-model="state.avatar" accept="image/*"
-              :ui="{ root: 'items-center' }"
-            >
-              <div class="relative w-fit">
-                <UAvatar
-                  :src="state.avatar ? createObjectUrl(state.avatar) : (store.userProfile?.avatar_url ?? undefined)" icon="i-lucide-image"
-                  width="200" height="200" class="w-25 h-25 border-[1.5px] border-primary"
-                />
-                <UButton
-                  :icon="state.avatar ? 'i-lucide-pencil' : 'i-lucide-camera'" color="neutral"
-                  class="absolute top-1/2 -right-2 rounded-full text-primary shadow bg-white" @click="open()"
-                />
-              </div>
-              <UButton v-if="state.avatar" label="Upload" color="primary" size="sm" class="mt-2" @click="uploadAvatar()" :loading="uploading" />
-
-              <p v-if="state.avatar" class="text-xs text-muted mt-1.5">
-                {{ state.avatar.name }}
-
-                <UButton label="Remove" color="error" variant="link" size="xs" class="p-0" @click="removeFile()" />
-              </p>
-
-              <UButton
-                v-else-if="hasCustomAvatar" label="Remove photo" icon="i-lucide-trash" color="error" variant="link"
-                size="xs" class="p-0 mt-1.5" @click="deleteModalOpen = true"
+      <div
+        class="p-4 flex md:justify-center relative items-center rounded-[20px] h-40 md:h-45 bg-[linear-gradient(to_bottom,#DBF4FF_60%,#fff_40%)] sm:bg-[linear-gradient(to_bottom,#DBF4FF_70%,#fff_30%)]"
+      >
+        <UButton label="Delete Account" variant="ghost" trailing-icon="i-lucide-trash" class="text-[#01060C] absolute top-3 right-2 md:top-5 md:right-5" :ui="{ label: 'text-[14px] md:text-[20px] tracking-[2%] leading-[150%] text-normal' }" />
+        <UFormField name="avatar" class="h-fit">
+          <UFileUpload
+            v-slot="{ open, removeFile }" v-model="state.avatar" accept="image/*"
+            :ui="{ root: 'items-center' }"
+          >
+            <div class="relative w-fit">
+              <UAvatar
+                :src="state.avatar ? createObjectUrl(state.avatar) : (store.userProfile?.avatar_url ?? undefined)" icon="i-lucide-image"
+                width="200" height="200" class="w-25 h-25 border-[1.5px] border-primary"
               />
-            </UFileUpload>
-          </UFormField>
-        </div>
-        <section class="flex flex-col gap-4 md:flex-row px-4 md:px-7 mb-2">
-          <div class="flex-1">
-            <div class="mb-4">
-              <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5 mb-4">
+              <UButton
+                :icon="state.avatar ? 'i-lucide-pencil' : 'i-lucide-camera'" color="neutral"
+                class="absolute top-1/2 -right-2 rounded-full text-primary shadow bg-white" @click="open()"
+              />
+            </div>
+            <UButton v-if="state.avatar" label="Upload" color="primary" size="sm" class="mt-2" :loading="uploading" @click="uploadAvatar()" />
+
+            <p v-if="state.avatar" class="text-xs text-muted mt-1.5">
+              {{ state.avatar.name }}
+
+              <UButton label="Remove" color="error" variant="link" size="xs" class="p-0" @click="removeFile()" />
+            </p>
+
+            <UButton
+              v-else-if="hasCustomAvatar" label="Remove photo" icon="i-lucide-trash" color="error" variant="link"
+              size="xs" class="p-0 mt-1.5" @click="deleteModalOpen = true"
+            />
+          </UFileUpload>
+        </UFormField>
+      </div>
+      <section class="flex flex-col gap-4 md:flex-row px-4 md:px-7 mb-2">
+        <div class="flex-1">
+          <div class="mb-4">
+            <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5 mb-4">
               Account
             </h2>
             <UFormField label="Full name" class="mb-4" :ui="{ label: 'text-[#1A1F24] text-[16px] leading-[150%] tracking-[2%]' }">
@@ -204,10 +205,10 @@ const selectedTheme = ref('system')
                 {{ store.userProfile?.email }}
               </p>
             </UFormField>
-            </div>
+          </div>
 
-            <div class="mb-4">
-              <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5 mt-4 mb-4">
+          <div class="mb-4">
+            <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5 mt-4 mb-4">
               Change Password
             </h2>
             <div class="space-y-4 max-w-100">
@@ -221,10 +222,10 @@ const selectedTheme = ref('system')
                 <UInput type="password" class="w-full" :ui="{ base: 'rounded-[5px]' }" />
               </UFormField>
             </div>
-            </div>
+          </div>
 
-            <div class="mb-4">
-              <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5">
+          <div class="mb-4">
+            <h2 class="text-[#1D1C1C] text-[18px] md:text-[18px] font-bold leading-7.5">
               Appearance
             </h2>
             <UFormField label="Theme" :ui="{ label: 'text-[#34383D] text-[16px]' }">
@@ -242,11 +243,11 @@ const selectedTheme = ref('system')
                 </template>
               </URadioGroup>
             </UFormField>
-            </div>
           </div>
+        </div>
 
-          <UButton type="submit" label="Update" color="primary" size="xl" class="rounded-full md:text-[24px] font-bold md:px-10 size-fit" />
-        </section>
+        <UButton type="submit" label="Update" color="primary" size="xl" class="rounded-full md:text-[24px] font-bold md:px-10 size-fit" />
+      </section>
       <!-- </UForm> -->
 
       <UModal

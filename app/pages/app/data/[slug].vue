@@ -82,7 +82,8 @@ const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
 const isDesktop = useMediaQuery('(min-width: 768px)')
 
 const open = ref(false)
-const showSuccess = ref(false)
+const showOrderStatus = ref(false)
+const placedOrders = ref<{ orderId: string, planName: string, amount: number, targetIdentifier: string }[]>([])
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 
 function openPlan(plan: SubscriptionPlan) {
@@ -187,7 +188,7 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
 const idempotencyKey = ref<string>()
 
 // Different details = a different purchase, so a new key
-watch(() => [state.phoneNumber], () => {
+watch(() => [state.phoneNumber, selectedPlan.value?.id], () => {
   idempotencyKey.value = undefined
 })
 
@@ -200,9 +201,10 @@ async function payNow(plan: SubscriptionPlan) {
 
   idempotencyKey.value ??= crypto.randomUUID()
 
+  const targetIdentifier = parsed.data.phoneNumber
   const order = await subscribe({
     planId: plan.id,
-    targetIdentifier: parsed.data.phoneNumber,
+    targetIdentifier,
     // amount: parsed.data.amount, // airtime is always variable-amount
     idempotencyKey: idempotencyKey.value,
   })
@@ -211,7 +213,8 @@ async function payNow(plan: SubscriptionPlan) {
 
   idempotencyKey.value = undefined // the next purchase gets a fresh key
   open.value = false
-  showSuccess.value = true
+  placedOrders.value = [{ orderId: order.orderId, planName: plan.name, amount: order.amount, targetIdentifier }]
+  showOrderStatus.value = true
   // refresh the wallet balance here (whatever feeds `displayedBalance`)
   refreshWallet()
   // refresh table on dashboard
@@ -261,7 +264,7 @@ function slideProps(item: Slide) {
       </UCarousel>
     </section>
     <!-- Loading Skeleton when data is fetching from the API -->
-    <div v-if="status === 'pending'" class="max-w-200 mx-auto border">
+    <div v-if="status === 'pending'" class="max-w-200 mx-auto">
       <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
         <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
           <USkeleton class="w-full h-8" />
@@ -444,28 +447,6 @@ function slideProps(item: Slide) {
       </div>
     </section>
     <!-- modals -->
-    <UModal
-      v-model:open="showSuccess"
-      :close="{
-        color: 'primary',
-        variant: 'outline',
-        class: 'rounded-full',
-      }"
-    >
-      <template #content>
-        <div class="h-50 md:h-65 m-4 relative flex flex-col justify-center items-center gap-4">
-          <UButton icon="i-lucide-x" color="neutral" size="sm" variant="subtle" class="rounded-full absolute top-2 right-2" />
-          <span class="rounded-full flex items-center justify-center w-fit">
-            <NuxtImg src="/images/payment-processing.svg" alt="payment svg" class="size-10 md:size-20 text-white" />
-          </span>
-          <p class="text-[18px] md:text-[32px] font-bold text-[#34383D]">
-            Transaction Processing
-          </p>
-          <p class="text-center text-[15px] md:text-[18px] text-[#808385]">
-            Your transaction is being processed completed.
-          </p>
-        </div>
-      </template>
-    </UModal>
+    <OrderStatusModal v-model:open="showOrderStatus" :orders="placedOrders" @settled="refreshWallet()" />
   </main>
 </template>
