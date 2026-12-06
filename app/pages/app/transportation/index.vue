@@ -28,7 +28,7 @@ const Billers = computed(() => data.value?.data ?? [])
 <template>
   <main>
     <!-- Loading Skeleton when data is fetching from the API -->
-    <div v-if="status === 'pending'" class="">
+    <div v-if="status === 'pending'">
       <UPageGrid class="grid grid-cols-3 md:grid-cols-4 lg:grid-cols-4 gap-3 gap-y-4 md:gap-x-5 md:gap-y-7">
         <div class="bg-white rounded-lg aspect-square flex items-center justify-center">
           <USkeleton class="object-contain w-12 h-12 md:w-24 md:h-24 rounded-full" />
