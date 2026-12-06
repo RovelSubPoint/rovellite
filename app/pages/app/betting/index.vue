@@ -1,25 +1,5 @@
 <script setup lang="ts">
-interface Biller {
-  id: string
-  name: string
-  slug: string
-  group_slug: string
-  category: string
-  skip_validation: boolean
-  handle_with_product_code: boolean
-  is_restricted: boolean
-  is_active: boolean
-  coralpay_biller_id: number
-  created_at: string
-  updated_at: string
-}
-
-interface BillersResponse {
-  success: boolean
-  message: string
-  data: Biller[]
-  timestamp: string
-}
+import type { BillersApiResponse } from '#shared/types/client-biller'
 
 useSeoMeta({
   title: 'Betting',
@@ -32,7 +12,7 @@ definePageMeta({
   keepalive: true,
 })
 
-const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersResponse>('/api/billers', {
+const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersApiResponse>('/api/billers', {
   key: 'betting-provider',
   watch: false,
   query: {
@@ -78,7 +58,6 @@ console.warn('betting partners', bettingPartners.value)
         :to="{
           path: `/app/betting/${betting.slug}`,
           query: {
-            billerId: betting.coralpay_biller_id,
             category: betting.category,
             name: betting.name,
           },
@@ -86,7 +65,7 @@ console.warn('betting partners', bettingPartners.value)
         class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors"
       >
         <div class="flex items-center gap-2 flex-col">
-          <NuxtImg src="/images/rs-placeholder.png" alt="rs placeholder" class="object-contain w-12 h-12 md:w-24 md:h-24" />
+          <NuxtImg :src="betting.image" :alt="`${betting.name} logo`" class="object-contain w-12 h-12 md:w-24 md:h-24" />
           <h2 class="hidden sm:inline-block text-[16px] tracking-[2%] font-semibold text-[#676A6D] leading-[150%]">
             {{ betting.name.toUpperCase() }}
           </h2>

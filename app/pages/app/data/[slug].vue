@@ -5,6 +5,7 @@ import { createReusableTemplate, useMediaQuery } from '@vueuse/core'
 
 import { z } from 'zod'
 
+import { normalizeNgMobile } from '#shared/validations/phone'
 import EarnSlide from '@/components/slides/EarnSlide.vue'
 import RechargeSlide from '@/components/slides/RechargeSlide.vue'
 import ReferSlide from '@/components/slides/ReferSlide.vue'
@@ -17,6 +18,7 @@ interface SubscriptionPlan {
   isVariableAmount: boolean
   serviceProvider: string
   billerSlug: string
+  image: string
 }
 
 interface SubscriptionPlansResponse {
@@ -50,8 +52,25 @@ definePageMeta({
   middleware: 'auth',
 })
 
+// ISPs (Smile, Spectranet, ...) sell to an account ID, not a mobile number
+const isTelco = ['MTN', 'AIRTEL', 'GLO', '9MOBILE'].includes(String(route.params.slug).toUpperCase())
+
+// Same rule the server applies at checkout; the output is the local 0803xxxxxxx form
+const telcoPhoneSchema = z.string().trim().min(1, 'Enter a phone number to continue').transform((value, ctx) => {
+  const phone = normalizeNgMobile(value)
+  if (!phone) {
+    ctx.addIssue({ code: 'custom', message: 'Enter a valid Nigerian mobile number, e.g. 08031234567' })
+    return z.NEVER
+  }
+  return phone
+})
+
+const phoneSchema = isTelco
+  ? telcoPhoneSchema
+  : z.string().trim().min(1, 'Enter an account ID to continue')
+
 const formSchema = z.object({
-  phoneNumber: z.string().length(11, 'Phone number must be 11 digits').regex(/^\d+$/, 'Phone number must contain only digits'),
+  phoneNumber: phoneSchema,
 })
 
 type Schema = z.output<typeof formSchema>
@@ -63,10 +82,13 @@ const [DefineFormTemplate, ReuseFormTemplate] = createReusableTemplate<{
 const isDesktop = useMediaQuery('(min-width: 768px)')
 
 const open = ref(false)
-const showSuccess = ref(false)
+const showOrderStatus = ref(false)
+const placedOrders = ref<{ orderId: string, planName: string, amount: number, targetIdentifier: string }[]>([])
 const selectedPlan = ref<SubscriptionPlan | null>(null)
 
 function openPlan(plan: SubscriptionPlan) {
+  if (!checkPhone())
+    return
   selectedPlan.value = plan
   open.value = true
 }
@@ -75,6 +97,22 @@ const state = reactive<Partial<Schema>>({
   // plan: '',
   phoneNumber: '',
 })
+
+const phoneResult = computed(() => phoneSchema.safeParse(state.phoneNumber))
+const showPhoneError = ref(false) // hidden until the customer leaves the field or tries to continue
+const phoneError = computed(() =>
+  showPhoneError.value && !phoneResult.value.success ? phoneResult.value.error.issues[0]?.message : undefined,
+)
+
+// Returns the valid number or account ID, or shows why it can't be used
+function checkPhone() {
+  showPhoneError.value = true
+  if (phoneResult.value.success)
+    return phoneResult.value.data
+
+  toast.add({ title: phoneError.value, color: 'error' })
+  return null
+}
 
 const dataItemsTab = ref<TabsItem[]>([
   {
@@ -105,29 +143,33 @@ const { data, status, error, refresh: refreshsub } = useLazyFetch<SubscriptionPl
 
 const subplans = computed(() => data.value?.data ?? [])
 
-function cart() {
+function cart(phoneNumber: string) {
   cartStore.addToCart({
     planId: selectedPlan.value?.id ?? '',
     amount: selectedPlan.value?.price ?? 0,
-    targetIdentifier: state.phoneNumber ?? '',
+    targetIdentifier: phoneNumber,
   })
 }
 
 const loading = ref(false)
 
 async function itemToCart(selectedItem: SubscriptionPlan) {
+  const phoneNumber = checkPhone()
+  if (!phoneNumber)
+    return
+
   loading.value = true
   try {
     await $fetch('/api/cart/validate', {
       method: 'POST',
       body: {
         subscriptionPlanId: selectedItem.id,
-        targetIdentifier: state.phoneNumber,
+        targetIdentifier: phoneNumber,
         amount: selectedItem.price,
       },
     })
 
-    cart() // push to cart store now that validation passed
+    cart(phoneNumber) // push to cart store now that validation passed
     open.value = false
   }
   catch (err) {
@@ -146,7 +188,7 @@ async function itemToCart(selectedItem: SubscriptionPlan) {
 const idempotencyKey = ref<string>()
 
 // Different details = a different purchase, so a new key
-watch(() => [state.phoneNumber], () => {
+watch(() => [state.phoneNumber, selectedPlan.value?.id], () => {
   idempotencyKey.value = undefined
 })
 
@@ -159,9 +201,10 @@ async function payNow(plan: SubscriptionPlan) {
 
   idempotencyKey.value ??= crypto.randomUUID()
 
+  const targetIdentifier = parsed.data.phoneNumber
   const order = await subscribe({
     planId: plan.id,
-    targetIdentifier: parsed.data.phoneNumber,
+    targetIdentifier,
     // amount: parsed.data.amount, // airtime is always variable-amount
     idempotencyKey: idempotencyKey.value,
   })
@@ -170,7 +213,8 @@ async function payNow(plan: SubscriptionPlan) {
 
   idempotencyKey.value = undefined // the next purchase gets a fresh key
   open.value = false
-  showSuccess.value = true
+  placedOrders.value = [{ orderId: order.orderId, planName: plan.name, amount: order.amount, targetIdentifier }]
+  showOrderStatus.value = true
   // refresh the wallet balance here (whatever feeds `displayedBalance`)
   refreshWallet()
   // refresh table on dashboard
@@ -219,13 +263,36 @@ function slideProps(item: Slide) {
         <component :is="slideComponents[item.type]" v-bind="slideProps(item)" />
       </UCarousel>
     </section>
-    <!-- <UButton icon="i-lucide-arrow-left" to="/app/data" variant="outline" class="hidden md:inline-block" :ui="{ base: 'bg-secondary/10 ring-secondary/25 text-primary hover:bg-primary/25' }" /> -->
     <!-- Loading Skeleton when data is fetching from the API -->
-    <div v-if="status === 'pending'" class="">
-      <SlugSkeleton />
+    <div v-if="status === 'pending'" class="max-w-200 mx-auto">
+      <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
+        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
+          <USkeleton class="w-full h-8" />
+          <USkeleton class="w-8 h-8" />
+        </div>
+        <div class="w-full sm:max-w-lg mx-auto">
+          <div class="">
+            <p class="mb-4">
+              <USkeleton class="w-24 h-5" />
+            </p>
+          </div>
+          <div class="flex gap-4 mb-3">
+            <USkeleton class="w-12 h-6" />
+            <USkeleton class="w-12 h-6" />
+            <USkeleton class="w-12 h-6" />
+          </div>
+
+          <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4">
+            <USkeleton class="w-full h-20" />
+            <USkeleton class="w-full h-20" />
+            <USkeleton class="w-full h-20" />
+            <USkeleton class="w-full h-20" />
+          </div>
+        </div>
+      </div>
     </div>
 
-    <div v-if="error">
+    <div v-else-if="error">
       {{ error }}
       <UButton variant="outline" @click="refreshsub()">
         Retry
@@ -235,27 +302,26 @@ function slideProps(item: Slide) {
     <section v-else-if="subplans" class="max-w-200 mx-auto">
       <!-- form body -->
       <div class="border-2 border-[#E3EDF0] rounded-b-2xl p-4 sm:p-6">
-        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-center mb-4">
-          <UInput
-            v-model="state.phoneNumber"
-            :avatar="{
-              src: '/images/rs-placeholder.png',
-              loading: 'lazy',
-            }"
-            size="xl" class="w-full"
-            variant="outline"
-            placeholder="Enter Phone Number"
-          />
+        <div class="flex gap-4 w-full sm:max-w-lg mx-auto items-start mb-4">
+          <UFormField :error="phoneError" class="w-full">
+            <UInput
+              v-model="state.phoneNumber"
+              :avatar="{
+                src: subplans[0]?.image ?? '/images/rs-placeholder.png',
+                loading: 'lazy',
+              }"
+              size="xl" class="w-full"
+              variant="outline"
+              :placeholder="isTelco ? 'Enter Phone Number' : 'Enter Account ID'" :type="isTelco ? 'tel' : 'text'"
+              @blur="showPhoneError = !!state.phoneNumber"
+            />
+          </UFormField>
           <div>
             <UDropdownMenu :items="beneficiaries">
               <UButton icon="i-lucide-user-round" color="neutral" variant="outline" />
             </UDropdownMenu>
           </div>
         </div>
-        <!-- <div class="mb-4 border border-indigo-400">
-          <pre>{{ subplans }}</pre>
-          <p>{{ error }}</p>
-        </div>  -->
 
         <div class="w-full sm:max-w-lg mx-auto">
           <div class="">
@@ -265,12 +331,6 @@ function slideProps(item: Slide) {
             <UTabs :items="dataItemsTab" variant="link" class="w-full mb-2.5">
               <template #weekly>
                 <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-4 mt-2">
-                  <!-- <UButton v-for="plans in subplans" :key="plans.id" @click="openPlan(plans)" class="border rounded-sm p-3">
-                    <div class="bg-secondary rounded-sm flex flex-col gap-4 justify-between p-3 text-black">
-                      <p>{{ plans.name }}</p>
-                      <p>{{ plans.price }}</p>
-                    </div>
-                  </UButton> -->
                   plans for weekly data here
                 </div>
               </template>
@@ -280,7 +340,7 @@ function slideProps(item: Slide) {
                     <div class="flex justify-between items-center">
                       <h4>Service Provider</h4>
                       <span class="flex items-center gap-2">
-                        <NuxtImg src="/images/rs-placeholder.png" class="w-10 h-10" alt="placeholder" />
+                        <NuxtImg :src="plan?.image ?? '/images/rs-placeholder.png'" class="w-10 h-10" alt="provider logo" />
                         <p class="text-[#676A6D] font-bold">Data</p>
                       </span>
                     </div>
@@ -291,9 +351,9 @@ function slideProps(item: Slide) {
                       </h4>
                     </div>
                     <div class="flex justify-between items-center">
-                      <h4>Phone Number</h4>
+                      <h4>{{ isTelco ? 'Phone Number' : 'Account ID' }}</h4>
                       <h4 class="text-[#676A6D] font-bold">
-                        {{ state.phoneNumber }}
+                        {{ phoneResult.success ? phoneResult.data : state.phoneNumber }}
                       </h4>
                     </div>
                     <div class="flex justify-between items-center">
@@ -324,7 +384,7 @@ function slideProps(item: Slide) {
                     </div>
                     <div class="flex sm:items-start gap-4">
                       <UButton
-                        :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :label="loading ? 'Adding...' : 'Add to Cart'"
+                        :ui="{ base: 'bg-gray-400 text-black' }" size="xl" class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold" :loading="loading" :disabled="loading || !phoneResult.success" :label="loading ? 'Adding...' : 'Add to Cart'"
                         @click="plan && itemToCart(plan)"
                       />
 
@@ -332,7 +392,7 @@ function slideProps(item: Slide) {
                         class="rounded-full flex-1 sm:flex-none px-8 justify-center font-semibold md:font-bold"
                         size="xl"
                         :loading="isPaying"
-                        :disabled="isPaying"
+                        :disabled="isPaying || !phoneResult.success"
                         :label="isPaying ? 'Processing' : 'Pay Now'"
                         @click="plan && payNow(plan)"
                       />
@@ -387,28 +447,6 @@ function slideProps(item: Slide) {
       </div>
     </section>
     <!-- modals -->
-    <UModal
-      v-model:open="showSuccess"
-      :close="{
-        color: 'primary',
-        variant: 'outline',
-        class: 'rounded-full',
-      }"
-    >
-      <template #content>
-        <div class="h-50 md:h-65 m-4 relative flex flex-col justify-center items-center gap-4">
-          <UButton icon="i-lucide-x" color="neutral" size="sm" variant="subtle" class="rounded-full absolute top-2 right-2" />
-          <span class="rounded-full flex items-center justify-center w-fit">
-            <NuxtImg src="/images/payment-processing.svg" alt="payment svg" class="size-10 md:size-20 text-white" />
-          </span>
-          <p class="text-[18px] md:text-[32px] font-bold text-[#34383D]">
-            Transaction Processing
-          </p>
-          <p class="text-center text-[15px] md:text-[18px] text-[#808385]">
-            Your transaction is being processed completed.
-          </p>
-        </div>
-      </template>
-    </UModal>
+    <OrderStatusModal v-model:open="showOrderStatus" :orders="placedOrders" @settled="refreshWallet()" />
   </main>
 </template>

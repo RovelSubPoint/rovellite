@@ -13,7 +13,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
   const profileStore = useProfileStore()
 
   const firebaseUser = getUser()
-  const cachedProfile = profileStore.getProfile().value
+  const cachedProfile = profileStore.userProfile
 
   // Use either Firebase Auth (client) or profile store (SSR hydrated by plugin) to detect session
   const hasSession = firebaseUser || cachedProfile
@@ -22,23 +22,16 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (!hasSession)
     return navigateTo(LOGIN_PATH)
 
-  // Fetch profile if missing (e.g. client-side navigation with only Firebase session)
-  if (!cachedProfile && !profileStore.loading) {
+  // Fetch profile if missing; concurrent callers share the same request.
+  if (!cachedProfile) {
     await profileStore.fetchProfile()
-  }
-
-  // Retry once if profile still missing
-  if (!profileStore.getProfile().value) {
-    await profileStore.fetchProfile()
-
-    // Redirect if profile still unavailable
-    if (!profileStore.getProfile().value) {
-      return navigateTo(LOGIN_PATH)
-    }
   }
 
   // Role-Based Access Guard
-  const currentProfile = profileStore.getProfile().value
+  const currentProfile = profileStore.userProfile
+  if (!currentProfile)
+    return navigateTo(LOGIN_PATH)
+
   const isAdminRoute = to.path.startsWith(ADMIN_PATH)
   const isUserAppRoute = to.path.startsWith(USER_APP_PATH)
 

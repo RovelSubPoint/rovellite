@@ -141,8 +141,27 @@ export const useCartStore = defineStore('cart', () => {
     }
   }
 
-  function clearCart() {
+  async function clearCart(): Promise<boolean> {
+    const removed = items.value
+
+    // Optimistic: the cart empties immediately
     items.value = []
+
+    try {
+      const res = await $fetch('/api/cart', { method: 'DELETE' })
+      // Errors can arrive with HTTP 200, so check the flag
+      if (!res.success)
+        throw new Error(res.message)
+    }
+    catch (e) {
+      console.error('[cart] clear failed:', e)
+      items.value = removed
+      toast.add({ title: 'Couldn\'t clear your cart', color: 'error' })
+      return false
+    }
+
+    await refresh() // keep the fetched cart in step with the server
+    return true
   }
 
   return {

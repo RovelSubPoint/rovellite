@@ -13,6 +13,7 @@ useHead({
 
 const title = 'RovelSub Point'
 const description = 'Access airtime, data, subscriptions, and pay bills in one platform.'
+const toaster = { position: 'top-right' }
 
 useSeoMeta({
   title,
@@ -27,7 +28,7 @@ useSeoMeta({
 
 <template>
   <div>
-    <UApp>
+    <UApp :toaster="toaster">
       <NuxtLayout>
         <NuxtPage />
       </NuxtLayout>

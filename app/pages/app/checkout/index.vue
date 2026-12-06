@@ -8,11 +8,126 @@ definePageMeta({
   // keepalive: true,
 })
 
-const { displayedBalance } = await useWallet()
+const { displayedBalance, refresh: refreshWallet } = await useWallet()
 const cartStore = useCartStore()
 const { format } = useCurrency()
 
-// const isOpen = ref(false) // v-model to open or close the modal
+interface CartCheckoutResponse {
+  success: boolean
+  message: string
+  data: {
+    orders: { orderId: string, status: string, amount: number, planName: string }[]
+    totalAmount: number
+    itemCount: number
+    alreadyProcessed: boolean
+  }
+}
+
+// Fixed-price plans are charged their current catalog price, not the price saved
+// when the item was added; only variable plans use the customer's own amount.
+const lines = computed(() => cartStore.items.map(item => ({
+  ...item,
+  payable: item.isVariableAmount ? item.amount : item.planPrice,
+})))
+
+const total = computed(() =>
+  lines.value.reduce((sum, line) => sum + Math.round(line.payable * 100), 0) / 100,
+)
+
+const isPaying = ref(false)
+const payError = ref('')
+const showOrderStatus = ref(false)
+const placedOrders = ref<CartCheckoutResponse['data']['orders']>([])
+const alreadyPaid = ref(false)
+
+// One idempotency key per cart. It must survive a reload: if a payment times out
+// after the wallet was debited, paying again with a new key would charge twice.
+const KEY_STORAGE = 'cart-checkout-key'
+let savedKey: { signature: string, key: string } | null = null
+
+function getIdempotencyKey() {
+  const signature = JSON.stringify(lines.value.map(line => [line.id, line.payable]))
+
+  if (!savedKey) {
+    try {
+      savedKey = JSON.parse(localStorage.getItem(KEY_STORAGE) ?? 'null')
+    }
+    catch {}
+  }
+  if (savedKey?.signature === signature)
+    return savedKey.key
+
+  savedKey = { signature, key: crypto.randomUUID() }
+  try {
+    localStorage.setItem(KEY_STORAGE, JSON.stringify(savedKey))
+  }
+  catch {}
+  return savedKey.key
+}
+
+// Empties the cart that was just paid for. The key is dropped only once that
+// worked; if it fails, paying the leftover cart again is a replay, not a charge.
+async function clearPaidCart() {
+  if (!await cartStore.clearCart())
+    return
+
+  savedKey = null
+  try {
+    localStorage.removeItem(KEY_STORAGE)
+  }
+  catch {}
+}
+
+async function payCart() {
+  if (isPaying.value || !lines.value.length)
+    return
+  isPaying.value = true
+  payError.value = ''
+
+  try {
+    const res = await $fetch<CartCheckoutResponse>('/api/checkout', {
+      method: 'POST',
+      body: {
+        idempotencyKey: getIdempotencyKey(),
+        totalAmount: total.value,
+        cartItems: lines.value.map(line => ({
+          productId: line.planId,
+          productName: line.planName,
+          amount: line.payable,
+          billerId: line.billerSlug || line.planId,
+          customerReference: line.targetIdentifier,
+        })),
+      },
+    })
+
+    // Errors can arrive with HTTP 200, so check the flag
+    if (!res.success) {
+      payError.value = res.message
+      return
+    }
+
+    alreadyPaid.value = res.data.alreadyProcessed
+    placedOrders.value = res.data.orders
+    showOrderStatus.value = true
+    await clearPaidCart()
+    refreshWallet()
+    refreshNuxtData('transactions')
+  }
+  catch (e: any) {
+    const status = e?.statusCode
+    if ([400, 404, 409, 503].includes(status))
+      payError.value = e.data?.message ?? 'Please check your cart and try again.'
+    else if (status === 401)
+      payError.value = 'Your session has expired. Please sign in again.'
+    else if (status === 429)
+      payError.value = 'Too many attempts. Please wait a few minutes and try again.'
+    else
+      payError.value = 'We could not confirm your payment. Try again; you won\'t be charged twice for this cart.'
+  }
+  finally {
+    isPaying.value = false
+  }
+}
 </script>
 
 <template>
@@ -35,7 +150,7 @@ const { format } = useCurrency()
         </div>
 
         <div class="rounded-sm mb-4 overflow-x-scroll p-1 flex gap-3.5 max-w-2xl">
-          <div v-for="item in cartStore.items" :key="item.planId" class="rounded-sm bg-[#F9F9FB] shadow-xs p-3.5 flex gap-2.5 max-w-60">
+          <div v-for="item in lines" :key="item.id" class="rounded-sm bg-[#F9F9FB] shadow-xs p-3.5 flex gap-2.5 max-w-60">
             <span class="border border-[#DBF4FF] bg-white rounded-md p-2 w-16 h-auto md:w-18 md:h-18 flex items-center justify-center">
               <NuxtImg
                 src="/images/rs-placeholder.png"
@@ -51,7 +166,7 @@ const { format } = useCurrency()
                 <span>Id: {{ item.targetIdentifier }}</span>
               </p>
               <p class="text-[#565252] text-[14px] tracking-[5%] font-bold leading-[150%]">
-                <span>{{ format(item.amount) }}</span>
+                <span>{{ format(item.payable) }}</span>
               </p>
             </div>
           </div>
@@ -83,12 +198,14 @@ const { format } = useCurrency()
           </div>
         </div>
         <div class="p-4 text-center max-w-120 mx-auto hidden md:block">
-          <NuxtLink
-            to="/app/checkout"
-            class="bg-primary flex items-center justify-center text-white md:text-[18px] w-full max-w-100 mx-auto py-3 rounded-[40px] font-bold mb-4"
-          >
-            Continue Payment
-          </NuxtLink>
+          <UAlert v-if="payError" color="error" variant="subtle" :description="payError" class="mb-4 text-left" />
+          <UButton
+            class="justify-center md:text-[18px] w-full max-w-100 mx-auto py-3 rounded-[40px] font-bold mb-4"
+            :loading="isPaying"
+            :disabled="isPaying || !lines.length"
+            :label="isPaying ? 'Processing' : 'Make Payment'"
+            @click="payCart()"
+          />
           <p>By clicking Make Payment, you agree to our <span class="text-primary">Terms of Use</span>, <span class="text-primary">Refund Policy</span>, and <span class="text-primary">Privacy Policy</span></p>
         </div>
       </section>
@@ -109,12 +226,12 @@ const { format } = useCurrency()
                 {{ cartStore.cartItemCount }}
               </p>
             </div>
-            <div v-for="entity in cartStore.items" :key="entity.planId" class="grid grid-cols-[1fr_auto] gap-4 overflow-hidden mb-2.5">
+            <div v-for="entity in lines" :key="entity.id" class="grid grid-cols-[1fr_auto] gap-4 overflow-hidden mb-2.5">
               <p class="truncate">
                 {{ entity.planName }}
               </p>
               <p class="text-right">
-                {{ format(entity.amount) }}
+                {{ format(entity.payable) }}
               </p>
             </div>
             <!-- rovelsub charges -->
@@ -135,7 +252,7 @@ const { format } = useCurrency()
             <div class="md:text-[16px] flex gap-8 justify-between">
               <p>Total</p>
               <p class="text-primary font-bold">
-                {{ format(cartStore.cartTotalAmount) }}
+                {{ format(total) }}
               </p>
             </div>
           </div>
@@ -157,46 +274,22 @@ const { format } = useCurrency()
         </section>
 
         <div class="sm:p-4 text-center max-w-120 mx-auto md:hidden">
-          <NuxtLink
-            to="/app/checkout"
-            class="bg-primary flex items-center justify-center text-white md:text-[18px] w-full max-w-100 mx-auto py-3 rounded-[40px] font-bold mb-4"
-          >
-            Continue Payment
-          </NuxtLink>
+          <UAlert v-if="payError" color="error" variant="subtle" :description="payError" class="mb-4 text-left" />
+          <UButton
+            class="justify-center md:text-[18px] w-full max-w-100 mx-auto py-3 rounded-[40px] font-bold mb-4"
+            :loading="isPaying"
+            :disabled="isPaying || !lines.length"
+            :label="isPaying ? 'Processing' : 'Make Payment'"
+            @click="payCart()"
+          />
           <p>By clicking Make Payment, you agree to our <span class="text-primary">Terms of Use</span>, <span class="text-primary">Refund Policy</span>, and <span class="text-primary">Privacy Policy</span></p>
         </div>
       </div>
     </div>
-    <!-- <div class="mt-5 md:mt-15 flex flex-col gap-5 justify-center items-center">
-              <UModal
-                v-model:open="isOpen"
-                :close="{
-                  color: 'primary',
-                  variant: 'outline',
-                  class: 'rounded-full',
-                }"
-              >
-                <UButton label="Continue Payment" color="neutral" class="bg-primary flex items-center justify-center text-white w-full max-w-125 mx-auto py-3 rounded-[40px] md:text-[24px] font-bold border-none" variant="subtle" />
-                <template #content>
-                  <div class="h-50 md:h-65 m-4 relative flex flex-col justify-center items-center gap-5">
-                    <UButton icon="i-lucide-x" color="neutral" size="sm" variant="subtle" class="rounded-full absolute top-2 right-2" @click="isOpen = false" />
-                    <span class="rounded-full bg-green-500 p-4 flex items-center justify-center w-fit">
-                      <UIcon name="i-lucide-check" class="size-10 text-white" />
-                    </span>
-                    <p class="text-[18px] md:text-[32px] font-bold text-[#34383D]">
-                      Payment Successful!
-                    </p>
-                    <p class="text-center text-[15px] md:text-[18px] text-[#808385]">
-                      Thank you for your purchase.
-                      Your transaction has been completed successfully
-                    </p>
-                  </div>
-                </template>
-</UModal>
-<p class="tracking-[5%] text-center">
-  By clicking Make Payment, you agree to our <span class="text-primary">Terms of Use,</span> <span
-    class="text-primary">Refund Policy,</span> and <span class="text-primary">Privacy Policy</span>
-</p>
-</div> -->
+    <OrderStatusModal
+      v-model:open="showOrderStatus" :orders="placedOrders"
+      :note="alreadyPaid ? 'This cart was already paid for. You were not charged again.' : undefined"
+      @settled="refreshWallet()"
+    />
   </main>
 </template>

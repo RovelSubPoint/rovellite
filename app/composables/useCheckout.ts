@@ -4,6 +4,7 @@ interface SubscribeInput {
   targetIdentifier: string
   idempotencyKey: string
   amount?: number // variable-amount plans only
+  confirmDuplicate?: boolean // the customer chose to buy again while an identical order is pending
 }
 
 interface SubscribeResult {
@@ -24,6 +25,8 @@ interface SubscribeResponse {
 export function useCheckout() {
   const toast = useToast()
   const isPaying = ref(false)
+  // The last attempt was refused because an identical order is still pending
+  const duplicatePending = ref(false)
 
   function fail(description: string) {
     toast.add({ title: 'Payment failed', description, color: 'error' })
@@ -34,6 +37,7 @@ export function useCheckout() {
     if (isPaying.value)
       return null
     isPaying.value = true
+    duplicatePending.value = false
 
     try {
       const res = await $fetch<SubscribeResponse>('/api/checkout/subscribe', {
@@ -43,6 +47,7 @@ export function useCheckout() {
           targetIdentifier: input.targetIdentifier,
           idempotencyKey: input.idempotencyKey,
           amount: input.amount,
+          confirmDuplicate: input.confirmDuplicate,
         },
       })
 
@@ -55,7 +60,8 @@ export function useCheckout() {
       console.error('[checkout] subscribe failed:', e?.statusCode, e?.data)
 
       const status = e?.statusCode
-      if (status === 400 || status === 404) {
+      duplicatePending.value = e?.data?.error === 'DUPLICATE_PENDING_ORDER'
+      if ([400, 404, 409, 503].includes(status)) {
         // The endpoint's own messages, e.g. "Insufficient wallet balance..."
         return fail(e.data?.message ?? 'Please check your details and try again.')
       }
@@ -70,5 +76,5 @@ export function useCheckout() {
     }
   }
 
-  return { subscribe, isPaying }
+  return { subscribe, isPaying, duplicatePending }
 }

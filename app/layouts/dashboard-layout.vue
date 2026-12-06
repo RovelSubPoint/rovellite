@@ -194,9 +194,9 @@ const firstName = parts[0]
               >
                 <UButton
                   :avatar="{
-                    // src: store.userProfile?.avatar_url,
-                    loading: 'lazy',
+                    src: store.userProfile?.avatar_url ?? undefined,
                     icon: 'i-lucide-circle-user-round',
+                    loading: 'lazy',
                     size: 'md',
                   }"
                   size="md"
@@ -206,9 +206,9 @@ const firstName = parts[0]
                 <template #content>
                   <div class="w-56 p-4 flex flex-col gap-3 bg-default rounded-sm">
                     <div class="flex items-center gap-2">
-                      <UAvatar icon="i-lucide-image" size="md" class="border border-primary" />
+                      <UAvatar icon="i-lucide-image" :src="store.userProfile?.avatar_url ?? undefined" size="md" class="border border-primary" loading="lazy" />
                       <div class="flex flex-col min-w-0">
-                        <span class="text-sm font-medium truncate">{{ store.userProfile?.full_name }}</span>
+                        <span class="text-sm font-medium truncate capitalize">{{ store.userProfile?.full_name }}</span>
                         <span class="text-xs text-muted truncate">{{ store.userProfile?.email }}</span>
                       </div>
                     </div>
