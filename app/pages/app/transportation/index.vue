@@ -1,5 +1,6 @@
 <script setup lang="ts">
-const { getUser } = useAuth()
+import type { BillersApiResponse } from '#shared/types/client-biller'
+
 useSeoMeta({
   title: 'Transportation',
   // change this description to a more relevant one later
@@ -12,20 +13,16 @@ definePageMeta({
   keepalive: true,
 })
 
-const { data: transportData, error: fetcherror, refresh, status } = await useLazyFetch('/api/transport', {
+const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersApiResponse>('/api/billers', {
   key: 'Transportation-list',
-  immediate: !!getUser(),
+  // immediate: !!getUser(),
+  query: {
+    category: 'transportation'
+  },
   watch: false,
 })
 
-// if (import.meta.client) {
-//   const stop = watch(() => getUser(), (user) => {
-//     if (user && !availableDiscos.value) {
-//       refresh()
-//       stop()
-//     }
-//   }, { immediate: true })
-// }
+const Billers = computed(() => data.value?.data ?? [])
 </script>
 
 <template>
@@ -53,19 +50,25 @@ const { data: transportData, error: fetcherror, refresh, status } = await useLaz
         Retry
       </UButton>
     </div>
-    <section v-else-if="transportData">
+    <section v-else-if="Billers.length">
       <UPageGrid class="grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-y-6">
         <NuxtLink
-          v-for="platform in transportData"
-          :key="platform.id"
-          :to="`transportation/transportId/${platform.id}`"
-          class="p-2 sm:p-4 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors flex flex-col gap-2 items-center justify-center text-center"
-        >
+        v-for="provider in Billers"
+        :key="provider.id"
+        :to="{
+          path: `/app/transportation/${provider.slug}`,
+          query: {
+            category: provider.category,
+            name: provider.name,
+          },
+        }"
+        class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors text-ellipsis overflow-hidden"
+      >
           <span class="rounded-lg sm:p-2 flex items-center justify-center w-15 h-8.75 sm:w-20 sm:h-12.5 p-1">
-            <NuxtImg :src="platform.logo" alt="Transportation Logo" class="object-contain" />
+            <NuxtImg src="/images/rs-placeholder.png" alt="Transportation Logo" class="object-contain" />
           </span>
           <h4 class="font-poppins text-[14px] md:text-[16px] text-[#676A6D] leading-[150%] tracking-[1%] sm:font-bold">
-            {{ platform.name }}
+            {{ provider.name }}
           </h4>
         </NuxtLink>
       </UPageGrid>
