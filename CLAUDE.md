@@ -174,6 +174,9 @@ record the baseline as applied.
 
 Never reimplement a debit/credit in TypeScript — call the RPC.
 
+`transactions.status` only says the wallet moved. `GET /api/transaction` shows a purchase with
+its order's status instead (`transaction/order-status.ts`): pending, success or failed.
+
 ---
 
 ## 🛒 Checkout
