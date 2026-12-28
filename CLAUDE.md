@@ -170,6 +170,7 @@ record the baseline as applied.
 | `process_cart_checkout` | checkout (cart path) | debits once for N items, creates N orders |
 | `reverse_subscription_debit` | `rollbackOrder()`, only after `decideReversal()` allows | locks the order; refuses REFUNDED and anything but PENDING_FULFILLMENT or FAILED + REVIEW_REQUIRED; requires `p_amount` = order amount; credits, logs `refund_<orderId>` CREDIT txn, sets FAILED + REFUNDED |
 | `credit_wallet_with_transaction` | PalmPay webhook | credits wallet + writes transaction row |
+| `get_wallet_totals` | `GET /api/wallet` | read-only: `total_credited` (deposits, no refunds) and `total_spent` (debits minus refunds); both `null` if it fails |
 
 Never reimplement a debit/credit in TypeScript — call the RPC.
 
@@ -391,10 +392,17 @@ then `processVirtualAccountCredit()`: resolve VA → check wallet is active →
 `reference` can repeat) → `credit_wallet_with_transaction` RPC. `orderAmount` is **kobo**;
 only `orderStatus` 1 is credited. Success is HTTP 200 with the plain text `success`;
 anything else makes PalmPay retry, so errors are sent with their real HTTP status.
+Without a reachable webhook (localhost, shared test merchant), `PALMPAY_DEPOSIT_POLLING=on`
+makes `GET /api/wallet` call `checkDeposits()`: PalmPay's order list, at most every 10s per
+user, credited through the same schema and service. Testing only; production uses the webhook.
 
 **BVN** (`utils/bvn/verify.ts`) — BVN is SHA-256 hashed before storage; the raw value
 is never persisted. Max 2 user attempts, but `service_error` (including insufficient
 merchant balance and any `OPEN_GW_*` gateway error) does **not** consume an attempt.
+`BVN_PRECHECK=off` lets `virtual-account/create` run without a verified BVN (PalmPay's
+check is down): the BVN goes straight to PalmPay, `AC100007` consumes an attempt, a BVN
+already linked to another user's account is a 409, and the record stays `pending`, never
+`verified`. The dashboard calls the create route directly.
 
 ---
 
@@ -504,7 +512,7 @@ pnpm db:generate    # schema.ts change → new SQL migration in server/database/
 pnpm db:new-sql --name=x  # empty migration for RPCs / functions / backfills
 pnpm db:migrate:local        # apply pending migrations to local Postgres.app (rovellite_dev)
 pnpm db:local:reset          # rebuild rovellite_dev from scratch
-pnpm db:check       # read-only: over-credited deposits + publicly callable functions (DATABASE_URL)
+pnpm db:check       # read-only: over-credited deposits, publicly callable functions, wallets that differ from their ledger (DATABASE_URL)
 pnpm db:sync        # migrate staging (DATABASE_URL) + db:types
 ```
 

@@ -12,7 +12,7 @@ definePageMeta({
   keepalive: true,
 })
 
-const { data: educationData, error: fetcherror, refresh, status } = await useLazyFetch('/api/education', {
+const { data: educationData, error: fetcherror, refresh, status } = await useLazyFetch<{ slug: string, name: string, logo: string }[]>('/api/education', {
   key: 'Education-list',
   immediate: !!getUser(),
   watch: false,

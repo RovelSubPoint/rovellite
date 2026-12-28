@@ -57,6 +57,13 @@
       "when": 1798446742222,
       "tag": "0007_lock_public_functions",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798462329347,
+      "tag": "0008_wallet_totals",
+      "breakpoints": true
     }
   ]
 }

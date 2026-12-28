@@ -17,7 +17,7 @@ const { data, error: fetcherror, refresh, status } = await useLazyFetch<BillersA
   key: 'Transportation-list',
   // immediate: !!getUser(),
   query: {
-    category: 'transportation'
+    category: 'transportation',
   },
   watch: false,
 })
@@ -53,17 +53,17 @@ const Billers = computed(() => data.value?.data ?? [])
     <section v-else-if="Billers.length">
       <UPageGrid class="grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4 md:gap-y-6">
         <NuxtLink
-        v-for="provider in Billers"
-        :key="provider.id"
-        :to="{
-          path: `/app/transportation/${provider.slug}`,
-          query: {
-            category: provider.category,
-            name: provider.name,
-          },
-        }"
-        class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors text-ellipsis overflow-hidden"
-      >
+          v-for="provider in Billers"
+          :key="provider.id"
+          :to="{
+            path: `/app/transportation/${provider.slug}`,
+            query: {
+              category: provider.category,
+              name: provider.name,
+            },
+          }"
+          class="block p-2 sm:p-3 bg-white rounded-lg border-2 border-[#DBF4FF] hover:border-primary transition-colors text-ellipsis overflow-hidden"
+        >
           <span class="rounded-lg sm:p-2 flex items-center justify-center w-15 h-8.75 sm:w-20 sm:h-12.5 p-1">
             <NuxtImg src="/images/rs-placeholder.png" alt="Transportation Logo" class="object-contain" />
           </span>

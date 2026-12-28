@@ -18,7 +18,7 @@ useSeoMeta({
   description: () => 'This is a description for the page',
 })
 
-const { data: eduSlug, error: fetcherror, refresh, status } = await useLazyFetch(`/api/education/${route.params.slug}`, {
+const { data: eduSlug, error: fetcherror, refresh, status } = await useLazyFetch<{ name: string, image: string, platformResponse: Package[] }>(`/api/education/${route.params.slug}`, {
   key: 'education-page-detail',
   immediate: !!getUser(),
   watch: false,

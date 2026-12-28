@@ -1,6 +1,7 @@
 // Read-only health check of a database, for people without Supabase console access:
 //   1. deposits credited 100x too much (kobo stored as naira, before the webhook fix)
 //   2. public functions that anon/authenticated can still execute
+//   3. wallets whose balance differs from the sum of their transactions
 //
 // Run: pnpm db:check   (targets DATABASE_URL; changes nothing)
 import process from 'node:process'
@@ -44,6 +45,17 @@ async function main() {
       console.warn(`\nFunctions the public can execute: ${open.length}`)
       for (const row of open)
         console.warn(`  - ${row.function}`)
+
+      const drifted = await tx`
+        SELECT w.user_id, w.balance,
+          COALESCE(SUM(CASE WHEN t.type = 'credit' THEN t.amount ELSE -t.amount END) FILTER (WHERE t.status = 'success'), 0) AS ledger
+        FROM public.wallets w
+        LEFT JOIN public.transactions t ON t.wallet_id = w.id
+        GROUP BY w.id
+        HAVING w.balance <> COALESCE(SUM(CASE WHEN t.type = 'credit' THEN t.amount ELSE -t.amount END) FILTER (WHERE t.status = 'success'), 0)`
+      console.warn(`\nWallets that do not match their transactions: ${drifted.length}`)
+      for (const w of drifted)
+        console.warn(`  - user ${w.user_id}: balance ${w.balance}, transactions add up to ${w.ledger}`)
     })
   }
   finally {

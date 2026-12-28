@@ -34,14 +34,12 @@ watch(
 
 const {
   displayedBalance,
+  displayedTotalCredited,
+  displayedTotalSpent,
   isAmountVisible,
   toggleAmountVisibility,
 } = await useWallet()
 
-// Card definitions.
-// Total Credited / Total Spent don't have a real data source yet (see
-// useWallet.ts) — they show a placeholder rather than the wallet balance.
-// Previously all three cards bound to `displayedBalance`, which was the bug.
 const cards = computed(() => [
   {
     title: 'Wallet Balance',
@@ -53,13 +51,13 @@ const cards = computed(() => [
     title: 'Total Credited',
     icon: '/images/icons/wallet-in.svg',
     bgColor: 'bg-[#1ED760]',
-    value: '—',
+    value: displayedTotalCredited.value,
   },
   {
     title: 'Total Spent',
     icon: '/images/icons/wallet-out.svg',
     bgColor: 'bg-[#FBABAB]',
-    value: '—',
+    value: displayedTotalSpent.value,
   },
 ])
 </script>
