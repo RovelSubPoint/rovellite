@@ -92,15 +92,17 @@ watch(open, (val) => {
 const title = 'Create Wallet'
 const description = 'You are required by the federal government of Nigeria, to submit your BVN information in order to use financial services provided by palmpay'
 
-async function createWallet() {
+async function createWallet(bvn: string) {
   try {
     const response = await $fetch('/api/virtual-account/create', {
       method: 'POST',
       body: {
         userId: store.userProfile?.user_id,
+        bvn,
       },
     })
     if (!response.success) {
+      bvnResult.value = { success: false, message: response.message }
       toast.add({
         title: 'Failed to create account number',
         description: response.message,
@@ -115,6 +117,7 @@ async function createWallet() {
   }
   catch (error) {
     console.error('Error creating wallet:', error)
+    bvnResult.value = { success: false, message: 'Failed to create wallet' }
     toast.add({ title: 'Error', description: 'Failed to create wallet', color: 'error' })
   }
 }
@@ -124,31 +127,8 @@ async function submitBvn() {
     return
   loading.value = true
   bvnResult.value = null
-  try {
-    const response = await $fetch('/api/bvn/verify', {
-      method: 'POST',
-      body: {
-        userId: store.userProfile?.user_id,
-        bvn: state.bvn,
-      },
-    })
-    if (response.success) {
-      bvnResult.value = { success: true, message: 'BVN verified. Creating your wallet...' }
-      await createWallet()
-    }
-    else {
-      bvnResult.value = { success: false, message: response.message || 'BVN verification failed' }
-    }
-  }
-  catch (error: any) {
-    bvnResult.value = {
-      success: false,
-      message: error?.data?.message || error?.message || 'Failed to verify BVN',
-    }
-  }
-  finally {
-    loading.value = false
-  }
+  await createWallet(state.bvn)
+  loading.value = false
 }
 
 // const { data: walletData, error: walletError } = await useFetch('/api/wallet', {

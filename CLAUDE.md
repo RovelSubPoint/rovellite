@@ -395,6 +395,10 @@ anything else makes PalmPay retry, so errors are sent with their real HTTP statu
 **BVN** (`utils/bvn/verify.ts`) — BVN is SHA-256 hashed before storage; the raw value
 is never persisted. Max 2 user attempts, but `service_error` (including insufficient
 merchant balance and any `OPEN_GW_*` gateway error) does **not** consume an attempt.
+`BVN_PRECHECK=off` lets `virtual-account/create` run without a verified BVN (PalmPay's
+check is down): the BVN goes straight to PalmPay, `AC100007` consumes an attempt, a BVN
+already linked to another user's account is a 409, and the record stays `pending`, never
+`verified`. The dashboard calls the create route directly.
 
 ---
 

@@ -7,7 +7,9 @@ import { createVirtualAccount } from '#server/utils/virtual-account/create'
 
 const createVaSchema = z.object({
   userId: z.string().min(1, { error: 'userId is required' }),
-  bvn: z.string().length(11, { error: 'BVN must be exactly 11 digits' }),
+  bvn: z.string()
+    .length(11, { error: 'BVN must be exactly 11 digits' })
+    .regex(/^22\d{9}$/, { error: 'BVN must start with 22' }),
 })
 
 export default defineEventHandler(async (event) => {

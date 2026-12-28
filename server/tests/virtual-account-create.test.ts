@@ -16,7 +16,9 @@ g.readBody = h3.readBody
 g.createError = h3.createError
 
 const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 })
+let bvnPrecheck: boolean
 g.useRuntimeConfig = () => ({
+  bvnPrecheck,
   palmpayAppId: 'test-app-id',
   palmpayBaseUrl: 'https://palmpay.test',
   palmpayPrivateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }),
@@ -33,12 +35,27 @@ g.fetch = async (url: string, init: { body: string }) => {
 // ── DB fake: one row per table; insert enforces virtual_accounts NOT NULL ──
 const NOT_NULL = ['user_id', 'provider', 'virtual_account_no', 'virtual_account_name', 'status', 'app_id', 'raw_response']
 let db: Record<string, Record<string, any> | null>
+let sameBvnUsers: { user_id: string }[]
+let otherAccounts: { user_id: string }[]
 g.__testSupabase = {
   from: (table: string) => {
     const read = async () => ({ data: db[table] ?? null, error: null })
     const query = {
       select: () => query,
       eq: () => query,
+      neq: async () => ({ data: sameBvnUsers, error: null }),
+      in: () => query,
+      limit: async () => ({ data: otherAccounts, error: null }),
+      upsert: async (row: Record<string, any>) => {
+        db[table] = { ...db[table], ...row }
+        return { error: null }
+      },
+      update: (row: Record<string, any>) => ({
+        eq: async () => {
+          db[table] = { ...db[table], ...row }
+          return { error: null }
+        },
+      }),
       single: read,
       maybeSingle: read,
       insert: async (row: Record<string, any>) => {
@@ -71,6 +88,9 @@ async function create(body: Record<string, unknown>) {
 }
 
 beforeEach(() => {
+  bvnPrecheck = true
+  sameBvnUsers = []
+  otherAccounts = []
   palmpayRequests = []
   // The fields PalmPay documents for this endpoint: no appId
   palmpayReply = {
@@ -140,5 +160,48 @@ describe('POST /api/virtual-account/create', () => {
     assert.equal(json.success, false)
     assert.equal(json.message, 'LicenseNumber verification failed')
     assert.equal(db.virtual_accounts, null)
+  })
+})
+
+describe('POST /api/virtual-account/create with BVN_PRECHECK=off', () => {
+  beforeEach(() => {
+    bvnPrecheck = false
+    db.bvn_verifications = null
+  })
+
+  it('creates the account, and records the BVN as pending, not verified', async () => {
+    assert.equal((await create({ userId: USER, bvn: BVN })).success, true)
+    assert.equal(palmpayRequests[0]!.body.licenseNumber, BVN)
+    assert.equal(db.bvn_verifications?.status, 'pending')
+    assert.equal(db.bvn_verifications?.bvn_hash, hashBvn(BVN))
+    assert.equal(JSON.stringify(db).includes(BVN), false)
+  })
+
+  it('a BVN PalmPay refuses costs an attempt; after two, PalmPay is not called', async () => {
+    palmpayReply = { respCode: 'AC100007', respMsg: 'LicenseNumber verification failed' }
+    assert.equal((await create({ userId: USER, bvn: BVN })).error, 'BVN_INVALID')
+    assert.equal(db.bvn_verifications?.attempt_count, 1)
+    await create({ userId: USER, bvn: BVN })
+    assert.equal((await create({ userId: USER, bvn: BVN })).error, 'MAX_ATTEMPTS_EXCEEDED')
+    assert.equal(palmpayRequests.length, 2)
+    assert.equal(db.virtual_accounts, null)
+  })
+
+  it('a PalmPay service error costs no attempt', async () => {
+    palmpayReply = { respCode: 'OPEN_GW_000023', respMsg: 'User Balance Not Enough' }
+    assert.equal((await create({ userId: USER, bvn: BVN })).success, false)
+    assert.equal(db.bvn_verifications?.attempt_count, 0)
+  })
+
+  it('a BVN linked to another user\'s account is refused without calling PalmPay', async () => {
+    sameBvnUsers = [{ user_id: 'user-2' }]
+    otherAccounts = [{ user_id: 'user-2' }]
+    assert.equal((await create({ userId: USER, bvn: BVN })).error, 'BVN_IN_USE')
+    assert.equal(palmpayRequests.length, 0)
+  })
+
+  it('a user who did verify must still use that BVN', async () => {
+    db.bvn_verifications = { status: 'verified', bvn_hash: hashBvn(BVN) }
+    assert.equal((await create({ userId: USER, bvn: '22999999999' })).error, 'BVN_MISMATCH')
   })
 })

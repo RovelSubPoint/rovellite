@@ -6,7 +6,7 @@ import { handleUtilityError } from '../error-handler'
 import { palmPayRequest } from '../palmpay/client'
 import { hashBvn } from './hash'
 
-const MAX_BVN_ATTEMPTS = 2
+export const MAX_BVN_ATTEMPTS = 2
 
 export async function verifyBvn(
   supabase: SupabaseClient<Database>,

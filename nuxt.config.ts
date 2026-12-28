@@ -86,6 +86,8 @@ export default defineNuxtConfig({
     palmpayPrivateKey: process.env.PALMPAY_PRIVATE_KEY ?? '',
     palmpayPublicKey: process.env.PALMPAY_PUBLIC_KEY ?? '',
     easeidBaseUrl: process.env.EASEID_BASE_URL ?? '',
+    // `off`: create accounts without our own BVN check and rely on PalmPay's (their check is down)
+    bvnPrecheck: process.env.BVN_PRECHECK !== 'off',
     // Firebase Admin SDK
     // Private keys (Server-side only)
     firebaseAdminServiceAccount: process.env.FIREBASE_SERVICE_ACCOUNT_JSON
