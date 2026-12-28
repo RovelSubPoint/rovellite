@@ -235,7 +235,10 @@ Both paths:
 5. Dispatch `fulfillOrder()` in the background — `event.waitUntil()` when the runtime
    provides it (Vercel), otherwise a detached promise with a `.catch`.
 6. Return **202 Accepted** with the order id(s). Clients poll `GET /api/orders/:id`
-   (`status` + `financialStatus`).
+   (`status` + `financialStatus`). A completed electricity order also carries
+   `fulfillmentToken` and `meterDetails` (`units`, `unitsType`, `kct1`, `kct2`; null for other
+   services), read from `vendor_response` by `coralpay/meter-details.ts`. When present, the
+   customer enters `kct1`, then `kct2`, then the main token. Never return `vendor_response`.
 
 **Idempotency.** The client key is a UUID; the cart path derives a per-item key as
 `${idempotencyKey}-${index}-${productId}`. Pricing is validated before the RPC, so a
