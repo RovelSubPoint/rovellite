@@ -10,6 +10,10 @@ interface WalletData {
   id: string
   user_id: string
   balance: number
+  /** Deposits, without refunds. null when the server could not read it */
+  total_credited: number | null
+  /** Purchases minus refunds. null when the server could not read it */
+  total_spent: number | null
   currency: string
   status: string
   created_at: string
@@ -28,12 +32,6 @@ interface WalletResponse {
  * Fetches the authenticated user's wallet from /api/wallet and exposes
  * formatted/derived state for use across the app (Wallet component,
  * standalone balance displays, etc.)
- *
- * NOTE: totalCredited / totalSpent are intentionally NOT exposed here —
- * /api/wallet only returns `balance`. Those totals would need to be
- * aggregated from the transactions ledger via a separate endpoint/query.
- * Wire them up here once that source exists, following the same
- * computed() pattern as `balance` below.
  */
 export async function useWallet() {
   const store = useProfileStore()
@@ -46,17 +44,23 @@ export async function useWallet() {
 
   const balance = computed(() => walletData.value?.data?.balance ?? 0)
 
-  const displayedBalance = computed((): string => {
-    if (isAmountVisible.value && walletData.value?.success) {
-      const formatted = new Intl.NumberFormat('en-US', {
-        style: 'decimal',
-        minimumFractionDigits: 2,
-        maximumFractionDigits: 2,
-      }).format(balance.value)
-      return `₦${formatted}`
-    }
-    return '••••'
-  })
+  function displayAmount(amount: number | null | undefined): string {
+    if (!isAmountVisible.value || !walletData.value?.success)
+      return '••••'
+    if (amount === null || amount === undefined)
+      return '—'
+
+    const formatted = new Intl.NumberFormat('en-US', {
+      style: 'decimal',
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(amount)
+    return `₦${formatted}`
+  }
+
+  const displayedBalance = computed(() => displayAmount(balance.value))
+  const displayedTotalCredited = computed(() => displayAmount(walletData.value?.data?.total_credited))
+  const displayedTotalSpent = computed(() => displayAmount(walletData.value?.data?.total_spent))
 
   function toggleAmountVisibility() {
     isAmountVisible.value = !isAmountVisible.value
@@ -66,6 +70,8 @@ export async function useWallet() {
     walletData,
     balance,
     displayedBalance,
+    displayedTotalCredited,
+    displayedTotalSpent,
     isAmountVisible,
     toggleAmountVisibility,
     pending,

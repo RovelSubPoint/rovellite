@@ -321,7 +321,17 @@ export async function getRovelsubUserWallet(supabase: SupabaseClient<Database>, 
       return apiResponse.error('Wallet not found', 404)
     }
 
-    return apiResponse.success(data, 'Wallet retrieved successfully')
+    // Untyped client: get_wallet_totals joins the generated types on the next `pnpm db:types`
+    const totals = await (supabase as SupabaseClient).rpc('get_wallet_totals', { p_user_id: validatedUserId })
+    if (totals.error)
+      console.error(JSON.stringify({ level: 'error', service: 'wallet', event: 'totals_failed', error: totals.error.message }))
+
+    // null, not 0, when the totals could not be read: the wallet itself must still load
+    return apiResponse.success({
+      ...data,
+      total_credited: totals.error ? null : Number(totals.data.total_credited),
+      total_spent: totals.error ? null : Number(totals.data.total_spent),
+    }, 'Wallet retrieved successfully')
   }
   catch (error: any) {
     return handleUtilityError(error, 'Failed to fetch wallet')

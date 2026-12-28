@@ -170,6 +170,7 @@ record the baseline as applied.
 | `process_cart_checkout` | checkout (cart path) | debits once for N items, creates N orders |
 | `reverse_subscription_debit` | `rollbackOrder()`, only after `decideReversal()` allows | locks the order; refuses REFUNDED and anything but PENDING_FULFILLMENT or FAILED + REVIEW_REQUIRED; requires `p_amount` = order amount; credits, logs `refund_<orderId>` CREDIT txn, sets FAILED + REFUNDED |
 | `credit_wallet_with_transaction` | PalmPay webhook | credits wallet + writes transaction row |
+| `get_wallet_totals` | `GET /api/wallet` | read-only: `total_credited` (deposits, no refunds) and `total_spent` (debits minus refunds); both `null` if it fails |
 
 Never reimplement a debit/credit in TypeScript — call the RPC.
 
@@ -511,7 +512,7 @@ pnpm db:generate    # schema.ts change → new SQL migration in server/database/
 pnpm db:new-sql --name=x  # empty migration for RPCs / functions / backfills
 pnpm db:migrate:local        # apply pending migrations to local Postgres.app (rovellite_dev)
 pnpm db:local:reset          # rebuild rovellite_dev from scratch
-pnpm db:check       # read-only: over-credited deposits + publicly callable functions (DATABASE_URL)
+pnpm db:check       # read-only: over-credited deposits, publicly callable functions, wallets that differ from their ledger (DATABASE_URL)
 pnpm db:sync        # migrate staging (DATABASE_URL) + db:types
 ```
 
