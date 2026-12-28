@@ -3,8 +3,10 @@ import type { VirtualAccountCreatePayload, VirtualAccountCreateResponse } from '
 import type { VirtualAccountInsert } from '../../../types/supabase'
 import type { Database } from '../../../types/supabase-schema'
 import { apiResponse } from '../api-response'
+import { hashBvn } from '../bvn/hash'
 import { handleUtilityError } from '../error-handler'
 import { palmPayRequest } from '../palmpay/client'
+import { withoutLicenseNumber } from './sanitize'
 
 export async function createVirtualAccount(supabase: SupabaseClient<Database>, input: { userId: string, bvn: string }) {
   const { userId, bvn } = input
@@ -31,7 +33,7 @@ export async function createVirtualAccount(supabase: SupabaseClient<Database>, i
     // Check BVN verification status
     const { data: bvnVerification } = await supabase
       .from('bvn_verifications')
-      .select('status, name_match_result')
+      .select('status, bvn_hash')
       .eq('user_id', userId)
       .single()
 
@@ -40,6 +42,15 @@ export async function createVirtualAccount(supabase: SupabaseClient<Database>, i
         'BVN verification required before creating a virtual account',
         403,
         'BVN_NOT_VERIFIED',
+      )
+    }
+
+    // An already-verified user passes /api/bvn/verify with any BVN, so check it here
+    if (bvnVerification.bvn_hash !== hashBvn(bvn)) {
+      return apiResponse.error(
+        'This BVN does not match the one you verified. Please enter your verified BVN.',
+        400,
+        'BVN_MISMATCH',
       )
     }
 
@@ -63,7 +74,7 @@ export async function createVirtualAccount(supabase: SupabaseClient<Database>, i
       customerName: profile.full_name || 'Unknown User',
       email: profile.email || 'noemail@example.com',
       virtualAccountName: `RovelSubPoint-${profile.full_name || 'User'}-${Date.now()}`,
-      identityType: 'personal_bvn',
+      identityType: 'personal', // PalmPay's value for a BVN; NIN would be 'personal_nin'
       licenseNumber: bvn,
     }
 
@@ -88,8 +99,9 @@ export async function createVirtualAccount(supabase: SupabaseClient<Database>, i
       virtual_account_no: vaData.virtualAccountNo,
       virtual_account_name: vaData.virtualAccountName,
       status: vaData.status,
-      app_id: vaData.appId as any,
-      raw_response: vaData as any,
+      // PalmPay's documented response has no appId, and the column is NOT NULL
+      app_id: vaData.appId || useRuntimeConfig().palmpayAppId,
+      raw_response: withoutLicenseNumber(vaData) as any,
     }
 
     // Save to db

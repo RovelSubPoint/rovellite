@@ -144,6 +144,8 @@ record the baseline as applied.
   Removal (drop column/policy/function) → ship code that stops using it, then migrate.
 - Every new table gets `.enableRLS()` and no public policies — the server uses the
   service role; the browser never queries Supabase directly.
+- Functions are server-only: `0007` revokes EXECUTE from `PUBLIC`/`anon`/`authenticated` (and
+  by default for new functions) and grants `service_role`. Never grant a function to `anon`.
 - Regex in `sql\`...\`` (e.g. CHECK constraints): double the backslashes (`\\d`),
   or the template literal silently drops them.
 - Full guide: `docs/database-workflow.md` (local only; `docs/` is gitignored).
@@ -385,11 +387,14 @@ The same client serves EaseID BVN verification via a `baseUrl` override.
 lookup by account number is admin-only at `POST /api/admin/virtual-account/query-one`.
 `POST /api/webhook/palmpay` verifies the RSA signature, validates the payload,
 then `processVirtualAccountCredit()`: resolve VA → check wallet is active →
-**dedupe on `transactions.reference`** → `credit_wallet_with_transaction` RPC.
+**dedupe on PalmPay's `orderNo`** (stored as `transactions.reference`; the payer's own
+`reference` can repeat) → `credit_wallet_with_transaction` RPC. `orderAmount` is **kobo**;
+only `orderStatus` 1 is credited. Success is HTTP 200 with the plain text `success`;
+anything else makes PalmPay retry, so errors are sent with their real HTTP status.
 
 **BVN** (`utils/bvn/verify.ts`) — BVN is SHA-256 hashed before storage; the raw value
 is never persisted. Max 2 user attempts, but `service_error` (including insufficient
-merchant balance) does **not** consume an attempt.
+merchant balance and any `OPEN_GW_*` gateway error) does **not** consume an attempt.
 
 ---
 
@@ -499,6 +504,7 @@ pnpm db:generate    # schema.ts change → new SQL migration in server/database/
 pnpm db:new-sql --name=x  # empty migration for RPCs / functions / backfills
 pnpm db:migrate:local        # apply pending migrations to local Postgres.app (rovellite_dev)
 pnpm db:local:reset          # rebuild rovellite_dev from scratch
+pnpm db:check       # read-only: over-credited deposits + publicly callable functions (DATABASE_URL)
 pnpm db:sync        # migrate staging (DATABASE_URL) + db:types
 ```
 
