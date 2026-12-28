@@ -385,7 +385,10 @@ The same client serves EaseID BVN verification via a `baseUrl` override.
 lookup by account number is admin-only at `POST /api/admin/virtual-account/query-one`.
 `POST /api/webhook/palmpay` verifies the RSA signature, validates the payload,
 then `processVirtualAccountCredit()`: resolve VA → check wallet is active →
-**dedupe on `transactions.reference`** → `credit_wallet_with_transaction` RPC.
+**dedupe on PalmPay's `orderNo`** (stored as `transactions.reference`; the payer's own
+`reference` can repeat) → `credit_wallet_with_transaction` RPC. `orderAmount` is **kobo**;
+only `orderStatus` 1 is credited. Success is HTTP 200 with the plain text `success`;
+anything else makes PalmPay retry, so errors are sent with their real HTTP status.
 
 **BVN** (`utils/bvn/verify.ts`) — BVN is SHA-256 hashed before storage; the raw value
 is never persisted. Max 2 user attempts, but `service_error` (including insufficient

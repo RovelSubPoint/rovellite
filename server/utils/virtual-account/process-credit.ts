@@ -50,14 +50,19 @@ export async function processVirtualAccountCredit(
   }
 
   // check if transaction already exists (Idempotency)
-  const { data: existingTx } = await supabase
-    .from('transactions')
-    .select('id')
-    .eq('reference', reference)
-    .eq('type', 'credit')
-    .maybeSingle()
+  // Older credits stored the payer's reference, so also match the order number kept in metadata
+  const [byReference, byOrderNo] = await Promise.all([
+    supabase.from('transactions').select('id').eq('type', 'credit').eq('reference', reference).limit(1),
+    supabase.from('transactions').select('id').eq('type', 'credit').eq('metadata->>orderNo', reference).limit(1),
+  ])
+  const lookupError = byReference.error || byOrderNo.error
 
-  if (existingTx) {
+  if (lookupError) {
+    console.error(JSON.stringify({ level: 'error', service: 'webhook-credit', event: 'duplicate_check_failed', reference, error: lookupError.message }))
+    return { success: false, message: 'Failed to check for an earlier credit', statusCode: 500 }
+  }
+
+  if (byReference.data?.length || byOrderNo.data?.length) {
     console.warn(JSON.stringify({ level: 'warn', service: 'webhook-credit', event: 'duplicate_webhook', reference }))
     return { success: true, message: 'Webhook already processed' }
   }
@@ -77,6 +82,13 @@ export async function processVirtualAccountCredit(
     'credit_wallet_with_transaction',
     rpcPayload as any,
   )
+
+  // A concurrent delivery of the same webhook won the race: the RPC refused the
+  // reused reference under the wallet lock, so nothing was credited twice
+  if (rpcError && (rpcError.code === '23505' || rpcError.message.includes('Duplicate transaction reference'))) {
+    console.warn(JSON.stringify({ level: 'warn', service: 'webhook-credit', event: 'duplicate_webhook_concurrent', reference }))
+    return { success: true, message: 'Webhook already processed' }
+  }
 
   if (rpcError) {
     console.error(JSON.stringify({ level: 'error', service: 'webhook-credit', event: 'rpc_failed', reference, error: rpcError.message }))
