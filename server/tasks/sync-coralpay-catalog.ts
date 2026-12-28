@@ -10,6 +10,7 @@ import {
   selectPrimaryAirtimePlan,
 } from '#server/utils/catalog-taxonomy'
 import { getBillersByGroupId, getPackagesByBillerSlug } from '#server/utils/coralpay-service'
+import { preloadPackages } from '#server/utils/coralpay/preload-packages'
 import { invalidateCacheByPrefix } from '#server/utils/redis-cache'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { runExclusive } from '#server/utils/task-lock'
@@ -258,6 +259,11 @@ async function runSync() {
       console.warn(`[sync-coralpay] No billers found for group ${group.slug}`)
       continue
     }
+
+    // Only billers we sell; the loop below skips the rest without needing their packages
+    await preloadPackages(billers
+      .map(biller => biller.slug)
+      .filter(slug => SAFE_SLUG_PATTERN.test(slug) && (group.slug !== 'AIRTIME_AND_DATA' || getCatalogItemByVendorSlug(slug))))
 
     for (const biller of billers) {
       const rawVendorSlug = biller.slug

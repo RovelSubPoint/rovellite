@@ -349,6 +349,13 @@ daily at 02:30 (Vercel Hobby allows only daily crons) and on demand via
 `GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
 Both tasks use `utils/task-lock.ts` `runExclusive()` so runs never overlap.
 
+**Daily jobs on Vercel** — Nitro's `scheduledTasks` never fire there (no long-running
+server), so `vercel.json` crons call `GET /api/cron/sync-catalog` (02:00 UTC) and
+`GET /api/cron/reconcile-orders` (02:30 UTC). `utils/cron.ts` checks `Authorization:
+Bearer <CRON_SECRET>` (unset secret → always 401) and answers 500 when a run fails or
+ends with errors, so it shows in Vercel's logs. Crons run on production deployments
+only. Keep the two schedules in `vercel.json` and `nuxt.config.ts` the same.
+
 **Admin review and refund** — `fulfillment/admin-refund.ts`.
 `GET /api/admin/orders/review` lists orders needing an admin: `PENDING_FULFILLMENT`
 older than 60 min (`STALE_PENDING_MIN_AGE_MINUTES`) plus every order held for review
@@ -544,6 +551,7 @@ config load), `CORALPAY_USERNAME`, `CORALPAY_PASSWORD`, `PALMPAY_APP_ID`,
 `PALMPAY_BASE_URL`, `PALMPAY_PRIVATE_KEY`, `PALMPAY_PUBLIC_KEY`, `EASEID_BASE_URL`,
 `PAYSTACK_SECRET_KEY`, `NUXT_SITE_URL` (CSRF), `CLOUDINARY_CLOUD_NAME`,
 `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (avatars), optional `REDIS_URL`,
+`CRON_SECRET` (required on Vercel for the daily jobs),
 `CORALPAY_SANDBOX_BASE_URL`, optional `CORALPAY_ENV` (`sandbox` default | `production`) and
 `CORALPAY_BASE_URL` (the prod URL, required when `CORALPAY_ENV=production`),
 `DATABASE_URL` (Drizzle migrations; direct/session connection).
