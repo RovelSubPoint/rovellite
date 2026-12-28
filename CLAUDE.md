@@ -144,6 +144,8 @@ record the baseline as applied.
   Removal (drop column/policy/function) → ship code that stops using it, then migrate.
 - Every new table gets `.enableRLS()` and no public policies — the server uses the
   service role; the browser never queries Supabase directly.
+- Functions are server-only: `0007` revokes EXECUTE from `PUBLIC`/`anon`/`authenticated` (and
+  by default for new functions) and grants `service_role`. Never grant a function to `anon`.
 - Regex in `sql\`...\`` (e.g. CHECK constraints): double the backslashes (`\\d`),
   or the template literal silently drops them.
 - Full guide: `docs/database-workflow.md` (local only; `docs/` is gitignored).
@@ -502,6 +504,7 @@ pnpm db:generate    # schema.ts change → new SQL migration in server/database/
 pnpm db:new-sql --name=x  # empty migration for RPCs / functions / backfills
 pnpm db:migrate:local        # apply pending migrations to local Postgres.app (rovellite_dev)
 pnpm db:local:reset          # rebuild rovellite_dev from scratch
+pnpm db:check       # read-only: over-credited deposits + publicly callable functions (DATABASE_URL)
 pnpm db:sync        # migrate staging (DATABASE_URL) + db:types
 ```
 

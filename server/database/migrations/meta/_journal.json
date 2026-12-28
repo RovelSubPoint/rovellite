@@ -50,6 +50,13 @@
       "when": 1794907637151,
       "tag": "0006_add_solar_product_type",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798446742222,
+      "tag": "0007_lock_public_functions",
+      "breakpoints": true
     }
   ]
 }

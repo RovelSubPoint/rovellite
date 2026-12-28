@@ -16,6 +16,7 @@
     "db:migrate:local": "DATABASE_URL=postgresql://localhost:5432/rovellite_dev drizzle-kit migrate --config ./server/database/drizzle.config.ts",
     "db:local:reset": "dropdb --if-exists rovellite_dev && createdb rovellite_dev && psql -q -v ON_ERROR_STOP=1 -d rovellite_dev -f server/database/local-bootstrap.sql && pnpm db:migrate:local",
     "db:baseline": "node --no-warnings --experimental-strip-types server/database/mark-baseline.ts",
+    "db:check": "node --no-warnings --experimental-strip-types server/database/check.ts",
     "db:sync": "pnpm db:migrate && pnpm db:types",
     "typecheck": "nuxt typecheck",
     "test": "node --no-warnings --experimental-transform-types --import ./server/tests/register.mjs --test server/utils/catalog-taxonomy.test.ts server/tests/checkout-pricing.test.ts server/tests/coralpay-service.test.ts server/tests/fulfill.test.ts server/tests/reconcile.test.ts server/tests/admin-refund.test.ts server/tests/reversal-policy-integration.test.ts server/tests/reversal-policy.test.ts server/tests/virtual-account-create.test.ts server/tests/bvn-verify.test.ts server/tests/palmpay-webhook.test.ts",
