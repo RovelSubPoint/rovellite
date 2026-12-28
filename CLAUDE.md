@@ -389,7 +389,7 @@ then `processVirtualAccountCredit()`: resolve VA → check wallet is active →
 
 **BVN** (`utils/bvn/verify.ts`) — BVN is SHA-256 hashed before storage; the raw value
 is never persisted. Max 2 user attempts, but `service_error` (including insufficient
-merchant balance) does **not** consume an attempt.
+merchant balance and any `OPEN_GW_*` gateway error) does **not** consume an attempt.
 
 ---
 

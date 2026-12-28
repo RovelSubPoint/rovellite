@@ -1,10 +1,10 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { BvnVerifyPayload, BvnVerifyResponse } from '../../../types/palmpay'
 import type { Database } from '../../../types/supabase-schema'
-import crypto from 'node:crypto'
 import { apiResponse } from '../api-response'
 import { handleUtilityError } from '../error-handler'
 import { palmPayRequest } from '../palmpay/client'
+import { hashBvn } from './hash'
 
 const MAX_BVN_ATTEMPTS = 2
 
@@ -26,8 +26,7 @@ export async function verifyBvn(
       return apiResponse.error('User profile not found', 404)
     }
 
-    // Hash the BVN (SHA-256)
-    const bvnHash = crypto.createHash('sha256').update(bvn).digest('hex')
+    const bvnHash = hashBvn(bvn)
 
     // Check bvn_verifications table
     const { data: existingVerification } = await supabase
@@ -92,11 +91,14 @@ export async function verifyBvn(
     else {
       // It's a PalmPay/EaseID API error
       const respMsgLower = (response.respMsg || '').toLowerCase()
+      // OPEN_GW_* comes from the gateway (wrong URL, keys, signature, balance): the BVN
+      // was never checked, even when the message says "invalid" (e.g. "invalid url router")
+      const isGatewayError = response.respCode?.startsWith('OPEN_GW_')
 
-      if (response.respCode === 'OPEN_GW_000023' || respMsgLower.includes('balance') || respMsgLower.includes('insufficient')) {
+      if (isGatewayError || respMsgLower.includes('balance') || respMsgLower.includes('insufficient')) {
         newStatus = 'service_error'
-        failureReason = response.respMsg || 'Insufficient merchant balance'
-        incrementAttempt = false // Don't punish the user for our balance issue
+        failureReason = response.respMsg || 'BVN service error'
+        incrementAttempt = false // Don't punish the user for our configuration or balance issue
       }
       else if (respMsgLower.includes('invalid') || respMsgLower.includes('not found')) {
         newStatus = 'bvn_invalid'
@@ -135,8 +137,10 @@ export async function verifyBvn(
     }
 
     if (newStatus === 'service_error') {
+      // The reason is ours to fix (balance, keys, URL): log it, don't show it to the customer
+      console.error(JSON.stringify({ level: 'error', service: 'bvn', event: 'service_error', respCode: response.respCode, reason: failureReason }))
       return apiResponse.error(
-        `BVN service temporarily unavailable: ${failureReason}`,
+        'BVN verification is temporarily unavailable. Please try again later.',
         503,
         'SERVICE_UNAVAILABLE',
       )

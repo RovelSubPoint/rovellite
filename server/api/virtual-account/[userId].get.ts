@@ -4,6 +4,7 @@ import { verifyAuthToken } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { queryPalmPayVirtualAccount } from '#server/utils/virtual-account/query'
+import { withoutLicenseNumber } from '#server/utils/virtual-account/sanitize'
 
 const getVaSchema = z.object({
   userId: z.string().min(1, { error: 'userId is required' }),
@@ -50,7 +51,7 @@ export default defineEventHandler(async (event) => {
       const queryResult = await queryPalmPayVirtualAccount(vaData.virtual_account_no)
 
       if (isSuccessResponse(queryResult) && queryResult.data) {
-        freshData = queryResult.data
+        freshData = withoutLicenseNumber(queryResult.data)
 
         if (freshData.status !== vaData.status) {
           await adminSupabase
