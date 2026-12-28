@@ -391,6 +391,9 @@ then `processVirtualAccountCredit()`: resolve VA → check wallet is active →
 `reference` can repeat) → `credit_wallet_with_transaction` RPC. `orderAmount` is **kobo**;
 only `orderStatus` 1 is credited. Success is HTTP 200 with the plain text `success`;
 anything else makes PalmPay retry, so errors are sent with their real HTTP status.
+Without a reachable webhook (localhost, shared test merchant), `PALMPAY_DEPOSIT_POLLING=on`
+makes `GET /api/wallet` call `checkDeposits()`: PalmPay's order list, at most every 10s per
+user, credited through the same schema and service. Testing only; production uses the webhook.
 
 **BVN** (`utils/bvn/verify.ts`) — BVN is SHA-256 hashed before storage; the raw value
 is never persisted. Max 2 user attempts, but `service_error` (including insufficient

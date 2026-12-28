@@ -85,6 +85,8 @@ export default defineNuxtConfig({
     palmpayBaseUrl: process.env.PALMPAY_BASE_URL ?? '',
     palmpayPrivateKey: process.env.PALMPAY_PRIVATE_KEY ?? '',
     palmpayPublicKey: process.env.PALMPAY_PUBLIC_KEY ?? '',
+    // `on`: loading the wallet also asks PalmPay for new deposits. For testing without a webhook
+    palmpayDepositPolling: process.env.PALMPAY_DEPOSIT_POLLING === 'on',
     easeidBaseUrl: process.env.EASEID_BASE_URL ?? '',
     // `off`: create accounts without our own BVN check and rely on PalmPay's (their check is down)
     bvnPrecheck: process.env.BVN_PRECHECK !== 'off',

@@ -3,6 +3,7 @@ import { apiResponse } from '#server/utils/api-response'
 import { verifyAuthToken } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
+import { checkDeposits } from '#server/utils/virtual-account/check-deposits'
 import { getRovelsubUserWallet } from '#server/utils/wallet'
 
 const walletSchema = z.object({
@@ -29,6 +30,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const adminSupabase = createAdminSupabaseClient()
+    await checkDeposits(adminSupabase, targetUserId) // testing only: PALMPAY_DEPOSIT_POLLING
     const result = await getRovelsubUserWallet(adminSupabase, targetUserId)
     return result
   }
