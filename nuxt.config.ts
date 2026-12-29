@@ -88,6 +88,8 @@ export default defineNuxtConfig({
     // `on`: loading the wallet also asks PalmPay for new deposits. For testing without a webhook
     palmpayDepositPolling: process.env.PALMPAY_DEPOSIT_POLLING === 'on',
     easeidBaseUrl: process.env.EASEID_BASE_URL ?? '',
+    // Vercel sends this with each cron call (vercel.json); without it /api/cron/* stays closed
+    cronSecret: process.env.CRON_SECRET ?? '',
     // `off`: create accounts without our own BVN check and rely on PalmPay's (their check is down)
     bvnPrecheck: process.env.BVN_PRECHECK !== 'off',
     // Firebase Admin SDK
@@ -136,6 +138,8 @@ export default defineNuxtConfig({
     experimental: {
       tasks: true,
     },
+    // Only fire on a long-running server (dev, VPS). On Vercel the same jobs run
+    // from vercel.json through /api/cron/*: keep both schedules the same.
     scheduledTasks: {
       // Run CoralPay catalog sync nightly at 2:00 AM
       '0 2 * * *': ['sync-coralpay-catalog'],

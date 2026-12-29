@@ -2,6 +2,7 @@ import { defineEventHandler, getRouterParam } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { readMeterDetails } from '#server/utils/coralpay/meter-details'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
@@ -36,6 +37,7 @@ export default defineEventHandler(async (event) => {
         financial_status,
         vendor_tx_id,
         fulfillment_token,
+        vendor_response,
         error_message,
         created_at,
         updated_at,
@@ -67,6 +69,8 @@ export default defineEventHandler(async (event) => {
       financialStatus: order.financial_status,
       vendorTxId: order.vendor_tx_id,
       fulfillmentToken: order.fulfillment_token,
+      // Electricity only: units and key change tokens. Never return vendor_response itself
+      meterDetails: order.status === 'COMPLETED' ? readMeterDetails(order.vendor_response) : null,
       errorMessage: order.error_message,
       createdAt: order.created_at,
       updatedAt: order.updated_at,

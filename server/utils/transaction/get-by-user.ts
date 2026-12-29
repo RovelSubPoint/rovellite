@@ -2,6 +2,7 @@ import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Database } from '../../../types/supabase-schema'
 import { apiResponse } from '../api-response'
 import { handleUtilityError } from '../error-handler'
+import { withOrderStatus } from './order-status'
 
 export async function getRovelsubUserTransactions(
   supabase: SupabaseClient<Database>,
@@ -44,7 +45,7 @@ export async function getRovelsubUserTransactions(
       return apiResponse.error('Failed to fetch transactions', 500)
     }
 
-    return apiResponse.success(data || [], 'Transactions retrieved successfully')
+    return apiResponse.success(await withOrderStatus(supabase, data || []), 'Transactions retrieved successfully')
   }
   catch (error: any) {
     return handleUtilityError(error, 'Failed to fetch transactions')
