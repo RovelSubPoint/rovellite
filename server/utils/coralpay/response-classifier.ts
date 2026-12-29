@@ -4,12 +4,16 @@
 import type { CoralPayBaseResponse, CoralPayTransactionData } from '#shared/types/coralpay'
 
 /**
- * SUCCESS                 00 + CONFIRMED (error: false, our reference)
- * FAILURE_REVIEW_REQUIRED 06 + FAILED: the vendor says the vend failed
- * PENDING                 09 / 68: requery at intervals (doc)
- * REVIEW_REQUIRED         25, 96, an unknown code, or indicators that disagree
+ * SUCCESS         00 + CONFIRMED (error: false, our reference)
+ * FAILURE         06 + FAILED, or a payment refused outright (06, no vendStatus)
+ * PENDING         09 / 68, 96 (system malfunction) and 05 (request not accepted):
+ *                 none says how the vend ended, so ask again
+ * REVIEW_REQUIRED 25, an unknown code, or indicators that disagree
  */
-export type CoralPayClassification = 'SUCCESS' | 'FAILURE_REVIEW_REQUIRED' | 'PENDING' | 'REVIEW_REQUIRED'
+export type CoralPayClassification = 'SUCCESS' | 'FAILURE' | 'PENDING' | 'REVIEW_REQUIRED'
+
+/** Which call the reply answers: a bare 06 only means "vend refused" on process-payment. */
+export type CoralPayStage = 'process-payment' | 'payment-lookup'
 
 export interface ClassifiedResponse {
   classification: CoralPayClassification
@@ -22,6 +26,8 @@ export interface ClassifiedResponse {
 
 const PENDING_CODES = new Set(['09', '68'])
 const PENDING_VEND_STATUSES = new Set(['PENDING', 'AWAITING_SERVICE_PROVIDER'])
+/** 96 system malfunction; 05 a rejected request (seen on parallel calls with valid credentials) */
+const NO_ANSWER_CODES = new Set(['96', '05'])
 const NOT_FOUND_CODE = '25'
 
 /** The vended token for billers that return one (`tokenData.stdToken.value`, e.g. Discos). */
@@ -33,12 +39,13 @@ export function extractVendToken(data: CoralPayTransactionData | null | undefine
 /**
  * Reads `error`, `paymentReference`, the vend code and `vendStatus` together;
  * `paid` and `narration` are never used. Only a reply where every indicator
- * agrees is SUCCESS, FAILURE_REVIEW_REQUIRED or PENDING — anything else
+ * agrees is SUCCESS or FAILURE; anything unclear is never a refund
  * (including 00 without vendStatus, which the doc makes mandatory) is REVIEW_REQUIRED.
  */
 export function classifyCoralPayResponse(
   response: CoralPayBaseResponse<CoralPayTransactionData>,
   expectedPaymentReference?: string,
+  stage: CoralPayStage = 'payment-lookup',
 ): ClassifiedResponse {
   const data = response.responseData
   const code = data?.statusCode || response.responseCode || ''
@@ -55,12 +62,18 @@ export function classifyCoralPayResponse(
     return { ...base, classification: 'SUCCESS', reason: message || 'Vend confirmed' }
   }
 
-  if (code === '06' && vendStatus === 'FAILED') {
-    return { ...base, classification: 'FAILURE_REVIEW_REQUIRED', reason: message || 'Vendor reported the vend failed (06)' }
+  // CoralPay refuses a payment (e.g. "Invalid Package Amount!") with 06 and no vend data
+  const refusedOutright = stage === 'process-payment' && response.error === true && vendStatus === ''
+  if (code === '06' && (vendStatus === 'FAILED' || refusedOutright)) {
+    return { ...base, classification: 'FAILURE', reason: message || 'Vendor reported the vend failed (06)' }
   }
 
   if (PENDING_CODES.has(code) && (vendStatus === '' || PENDING_VEND_STATUSES.has(vendStatus))) {
     return { ...base, classification: 'PENDING', reason: message || `Vend in progress (${code})` }
+  }
+
+  if (NO_ANSWER_CODES.has(code) && vendStatus !== 'CONFIRMED') {
+    return { ...base, classification: 'PENDING', reason: `No final answer from CoralPay (${code}): ${message}` }
   }
 
   const reason = code === NOT_FOUND_CODE

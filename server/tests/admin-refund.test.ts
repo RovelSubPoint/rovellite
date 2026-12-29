@@ -51,6 +51,7 @@ const supabase = {
         patch = p
         return query
       },
+      single: async () => ({ data: orders.find(o => filters.every(f => f(o))) ?? null, error: null }),
       maybeSingle: async () => {
         const hit = orders.find(o => filters.every(f => f(o)))
         return { data: hit ? row(hit) : null, error: null }
@@ -67,6 +68,8 @@ const supabase = {
     return query
   },
   rpc: async (name: string, args: Record<string, any>) => {
+    if (name === 'credit_order_cashback') // not a refund; see cashback.test.ts
+      return { data: { result: 'NONE', amount: 0 }, error: null }
     rpcCalls.push({ name, args })
     if (rpcFails)
       return { data: null, error: { message: 'boom' } }
@@ -154,13 +157,26 @@ describe('listReviewOrders', () => {
     assert.deepEqual([list[0]!.status, list[0]!.financialStatus], ['FAILED', 'REVIEW_REQUIRED'])
   })
 
+  it('escalate: 25 → NO_VENDOR_RECORD (even after a later timeout); pending over 24h → PENDING_OVER_24H; else null', async () => {
+    const lookup = (responseCode: string | null, error: string | null = null) => ({ stage: 'payment-lookup', responseCode, message: null, error, recordedAt: HOURS_AGO(1) })
+    orders = [
+      order('no-record', { vendor_response: { ...lookup(null, 'timeout'), replies: [lookup('25'), lookup(null, 'timeout')] } }),
+      order('old', { created_at: HOURS_AGO(25), vendor_response: lookup('09') }),
+      order('recent', { vendor_response: lookup('09') }),
+      order('never-sent', { created_at: HOURS_AGO(30), vendor_request: null, vendor_response: null }),
+    ]
+    const list = await listReviewOrders(supabase)
+    assert.deepEqual(Object.fromEntries(list.map(o => [o.orderId, o.escalate])), { 'no-record': 'NO_VENDOR_RECORD', 'old': 'PENDING_OVER_24H', 'recent': null, 'never-sent': null })
+    assert.equal(list.find(o => o.orderId === 'no-record')!.vendorReplies.length, 2)
+  })
+
   it('olderThanMinutes below the minimum age is raised to it', async () => {
     orders = [order('fresh', { created_at: HOURS_AGO(0.5) })]
     assert.equal((await listReviewOrders(supabase, { olderThanMinutes: 1 })).length, 0)
   })
 })
 
-describe('adminRefundOrder (reversal policy: only NOT_DISPATCHED refunds)', () => {
+describe('adminRefundOrder (reversal policy: NOT_DISPATCHED or VENDOR_FAILED refunds)', () => {
   it('unknown order → 404; completed / refunded → 409; younger than the minimum age → 409', async () => {
     orders = [
       order('done', { status: 'COMPLETED' }),
@@ -197,22 +213,20 @@ describe('adminRefundOrder (reversal policy: only NOT_DISPATCHED refunds)', () =
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('dispatched + vendor failed (06) → REVERSAL_POLICY_UNCONFIRMED; order FAILED + REVIEW_REQUIRED; no refund', async () => {
+  it('dispatched + vendor failed (06) → refunded (VENDOR_FAILED)', async () => {
     orders = [order('o1')]
     const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: requeryReturning(result('FAILED', { reason: 'Vend failed' })) })
-    assert.equal((r as any).code, 'REVERSAL_POLICY_UNCONFIRMED')
-    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REVIEW_REQUIRED'])
-    assert.equal(rpcCalls.length, 0)
+    assert.deepEqual(r, { outcome: 'REFUNDED', orderId: 'o1', amount: 100, basis: 'VENDOR_FAILED' })
+    assert.equal(rpcCalls.length, 1)
   })
 
-  it('order already FAILED + REVIEW_REQUIRED → denied from the stored outcome, no requery', async () => {
+  it('order already FAILED + REVIEW_REQUIRED → refunded from the stored outcome, no requery', async () => {
     orders = [order('o1', { status: 'FAILED', financial_status: 'REVIEW_REQUIRED', created_at: HOURS_AGO(0.25) })]
     const adapter = requeryReturning(result('SUCCESS'))
     const r = await adminRefundOrder(supabase, 'o1', ADMIN, { CORALPAY: adapter })
-    assert.equal((r as any).code, 'REVERSAL_POLICY_UNCONFIRMED')
-    assert.equal((r as any).evidence.requery, null)
+    assert.equal((r as any).basis, 'VENDOR_FAILED')
     assert.equal(adapter.requeried, 0)
-    assert.equal(rpcCalls.length, 0)
+    assert.equal(rpcCalls.length, 1)
   })
 
   it('dispatched + vendor confirms delivery → COMPLETED, VENDOR_CONFIRMED_DELIVERY, never refunded', async () => {

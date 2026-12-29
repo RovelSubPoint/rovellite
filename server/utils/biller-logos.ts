@@ -25,6 +25,7 @@ const DEFAULT_FALLBACK = '/images/rs-placeholder.png'
 const LOGOS: Record<string, string> = {
   // ── Airtime & Data (telco) ──
   'mtn': '/images/data/mtn.png',
+  'mtn_postpaid': '/images/data/mtn.png',
   'airtel': '/images/data/airtel.png',
   'glo': '/images/data/glo.png',
   '9mobile': '/images/data/9mobile.png',

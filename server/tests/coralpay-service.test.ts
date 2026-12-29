@@ -88,8 +88,17 @@ describe('classifyCoralPayResponse (VAS API v1.9.3)', () => {
     assert.equal(r.transactionId, 'tx-1')
   })
 
-  it('06 + FAILED → FAILURE_REVIEW_REQUIRED (a failure, never by itself a refund)', () => {
-    assert.equal(classify(vend('06', 'FAILED')), 'FAILURE_REVIEW_REQUIRED')
+  it('06 + FAILED → FAILURE', () => {
+    assert.equal(classify(vend('06', 'FAILED')), 'FAILURE')
+  })
+
+  it('a payment refused outright (real sandbox reply: 06, no vend data) → FAILURE, but only as the answer to the payment', () => {
+    const refused = { error: true, status: 'failed', message: 'Invalid Package Amount!', responseCode: '06' } as any
+    const onPayment = classifyCoralPayResponse(refused, REF, 'process-payment')
+    assert.equal(onPayment.classification, 'FAILURE')
+    assert.equal(onPayment.reason, 'Invalid Package Amount!')
+    assert.equal(classifyCoralPayResponse(refused, REF, 'payment-lookup').classification, 'REVIEW_REQUIRED')
+    assert.equal(classifyCoralPayResponse({ ...refused, error: false }, REF, 'process-payment').classification, 'REVIEW_REQUIRED')
   })
 
   it('09 / 68 with PENDING, AWAITING_SERVICE_PROVIDER or no vendStatus → PENDING', () => {
@@ -100,10 +109,18 @@ describe('classifyCoralPayResponse (VAS API v1.9.3)', () => {
     }
   })
 
-  it('25 and 96 → REVIEW_REQUIRED (doc p.20: no reversal)', () => {
+  it('96 and 05 → PENDING: neither says how the vend ended (a sandbox 96 became 00 CONFIRMED)', () => {
+    for (const code of ['96', '05']) {
+      assert.equal(classify(reply(code)), 'PENDING', code)
+      assert.equal(classifyCoralPayResponse(reply(code) as any, REF, 'process-payment').classification, 'PENDING', code)
+    }
+    assert.equal(classify(vend('96', 'PENDING')), 'PENDING')
+    assert.equal(classify(vend('96', 'CONFIRMED')), 'REVIEW_REQUIRED', '96 + CONFIRMED conflict')
+  })
+
+  it('25 → REVIEW_REQUIRED', () => {
     assert.equal(classify(reply('25')), 'REVIEW_REQUIRED')
     assert.match(classifyCoralPayResponse(reply('25') as any, REF).reason, /no record.*25/)
-    assert.equal(classify(vend('96', 'PENDING')), 'REVIEW_REQUIRED')
   })
 
   it('unknown or missing code → REVIEW_REQUIRED', () => {
@@ -133,7 +150,7 @@ describe('classifyCoralPayResponse (VAS API v1.9.3)', () => {
 
   it('paid and narration are ignored', () => {
     assert.equal(classify(vend('00', 'CONFIRMED', { paid: false, narration: 'Vend transaction failed' })), 'SUCCESS')
-    assert.equal(classify(vend('06', 'FAILED', { paid: true, narration: 'Successful' })), 'FAILURE_REVIEW_REQUIRED')
+    assert.equal(classify(vend('06', 'FAILED', { paid: true, narration: 'Successful' })), 'FAILURE')
   })
 
   it('the vend code is responseData.statusCode, falling back to the envelope responseCode', () => {
@@ -174,7 +191,7 @@ describe('processPayment', () => {
   it('vendor HTTP error carrying an envelope → returned for classification (06 + FAILED)', async () => {
     replies = [httpError(400, { error: true, status: 'failed', message: 'Vend failed', responseCode: '06', responseData: { statusCode: '06', vendStatus: 'FAILED', paymentReference: 'ref_order-1' } })]
     const res = await processPayment(PAYMENT)
-    assert.equal(classifyCoralPayResponse(res, 'ref_order-1').classification, 'FAILURE_REVIEW_REQUIRED')
+    assert.equal(classifyCoralPayResponse(res, 'ref_order-1').classification, 'FAILURE')
   })
 
   it('invalid payload → validation error, nothing sent', async () => {

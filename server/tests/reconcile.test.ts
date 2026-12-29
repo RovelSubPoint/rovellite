@@ -18,7 +18,7 @@ g.useStorage = () => ({
 })
 
 // ── Supabase fake: orders table with the filters reconcile uses ────────────
-interface Order { id: string, user_id: string, amount: number, status: string, financial_status: string, vendor_request: unknown, updated_at: string, provider: string, error_message?: string }
+interface Order { id: string, user_id: string, amount: number, status: string, financial_status: string, vendor_request: unknown, updated_at: string, provider: string, error_message?: string, vendor_response?: any }
 let orders: Order[]
 let rpcCalls: { name: string, args: Record<string, any> }[]
 const OLD = new Date(Date.now() - 60 * 60_000).toISOString()
@@ -48,11 +48,12 @@ const supabase = {
         patch = p
         return query
       },
+      single: async () => ({ data: orders.find(o => filters.every(f => f(o))) ?? null, error: null }),
       then: (resolve: (v: unknown) => void) => {
         const hits = orders.filter(o => filters.every(f => f(o)))
         if (patch) {
           hits.forEach(o => Object.assign(o, patch))
-          return resolve({ error: null })
+          return resolve({ data: hits.map(o => ({ id: o.id })), error: null })
         }
         resolve({ data: hits.map(o => ({ ...o, subscription_plans: { service_provider: o.provider } })), error: null })
       },
@@ -60,6 +61,8 @@ const supabase = {
     return query
   },
   rpc: async (name: string, args: Record<string, any>) => {
+    if (name === 'credit_order_cashback') // not a refund; see cashback.test.ts
+      return { data: { result: 'NONE', amount: 0 }, error: null }
     rpcCalls.push({ name, args })
     const order = orders.find(o => o.id === args.p_order_id)!
     order.status = 'FAILED'
@@ -68,7 +71,10 @@ const supabase = {
   },
 } as any
 
+const { isRecheckDue, recheckCustomerOrders } = await import('#server/utils/fulfillment/recheck')
 const { reconcilePendingOrders } = await import('#server/utils/fulfillment/reconcile')
+const { applyVendResult, orderVendHooks } = await import('#server/utils/fulfillment/order-state')
+const { appendVendorReply, MAX_VENDOR_REPLIES, readVendorReplies } = await import('#server/utils/fulfillment/vendor-replies')
 const { runExclusive } = await import('#server/utils/task-lock')
 
 /** Adapter whose requery answers per order id; vend must never be called. */
@@ -115,17 +121,16 @@ describe('reconcilePendingOrders', () => {
     assert.equal(adapter.vendCalls, 0)
   })
 
-  it('requery FAILED (06) → FAILED + REVIEW_REQUIRED, never refunded (reversal policy)', async () => {
+  it('requery FAILED (06) → FAILED + REFUNDED through the refund RPC', async () => {
     orders = [order('o1')]
     const summary = await reconcilePendingOrders(supabase, {}, { CORALPAY: requeryAdapter({ o1: result('FAILED', { reason: 'Vend failed' }) }) })
-    assert.equal(rpcCalls.length, 0)
-    assert.equal(orders[0]!.status, 'FAILED')
-    assert.equal(orders[0]!.financial_status, 'REVIEW_REQUIRED')
-    assert.match(orders[0]!.error_message!, /REVERSAL_POLICY_UNCONFIRMED.*Vend failed/)
-    assert.equal(summary.failedForReview, 1)
+    assert.equal(rpcCalls.length, 1)
+    assert.equal(rpcCalls[0]!.args.p_error_message, '[VENDOR_FAILED] Vend failed')
+    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REFUNDED'])
+    assert.deepEqual([summary.refunded, summary.failedForReview], [1, 0])
   })
 
-  it('requery REVIEW_REQUIRED (25 / 96 / unknown) → held for review, stays pending, no refund', async () => {
+  it('requery REVIEW_REQUIRED (25 / unknown) → held for review, stays pending, no refund', async () => {
     orders = [order('o1')]
     const summary = await reconcilePendingOrders(supabase, {}, { CORALPAY: requeryAdapter({ o1: result('REVIEW_REQUIRED', { reason: 'CoralPay has no record of this transaction (25)' }) }) })
     assert.equal(rpcCalls.length, 0)
@@ -142,7 +147,7 @@ describe('reconcilePendingOrders', () => {
     assert.deepEqual(adapter.requeried, [])
   })
 
-  it('requery PENDING (09 / 68 / lookup error) → untouched, updated_at bumped, no refund', async () => {
+  it('requery PENDING (09 / 68 / 96 / lookup error) → untouched, updated_at bumped, no refund', async () => {
     orders = [order('o1')]
     const summary = await reconcilePendingOrders(supabase, {}, { CORALPAY: requeryAdapter({ o1: result('PENDING') }) })
     assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
@@ -170,6 +175,74 @@ describe('reconcilePendingOrders', () => {
     assert.equal(summary.errors.length, 1)
     assert.match(summary.errors[0]!, /o1/)
     assert.equal(orders[1]!.status, 'COMPLETED')
+  })
+})
+
+describe('claiming and rechecks', () => {
+  it('two runs at once ask the vendor about an order only once', async () => {
+    orders = [order('o1')]
+    const adapter = requeryAdapter({ o1: result('PENDING') })
+    const runs = await Promise.all([reconcilePendingOrders(supabase, {}, { CORALPAY: adapter }), reconcilePendingOrders(supabase, {}, { CORALPAY: adapter })])
+    assert.deepEqual(adapter.requeried, ['o1'])
+    assert.equal(runs[0]!.checked + runs[1]!.checked, 1)
+  })
+
+  it('opening the app rechecks only that customer\'s orders, and not again within 10 minutes', async () => {
+    orders = [order('mine'), order('theirs', { user_id: 'user-2' })]
+    const adapter = requeryAdapter({ mine: result('PENDING'), theirs: result('SUCCESS') })
+    assert.equal((await recheckCustomerOrders(supabase, 'user-1', { CORALPAY: adapter }))!.stillPending, 1)
+    assert.equal((await recheckCustomerOrders(supabase, 'user-1', { CORALPAY: adapter }))!.checked, 0)
+    assert.deepEqual(adapter.requeried, ['mine'])
+    assert.equal(orders[1]!.status, 'PENDING_FULFILLMENT')
+  })
+
+  it('a recheck that fails never throws', async () => {
+    const broken = {
+      from: () => {
+        throw new Error('db down')
+      },
+    } as any
+    assert.equal(await recheckCustomerOrders(broken, 'user-1'), null)
+  })
+
+  it('isRecheckDue: only pending, not under review, and older than 10 minutes', () => {
+    assert.equal(isRecheckDue(order('o')), true)
+    assert.equal(isRecheckDue(order('o', { updated_at: FRESH })), false)
+    assert.equal(isRecheckDue(order('o', { status: 'COMPLETED' })), false)
+    assert.equal(isRecheckDue(order('o', { financial_status: 'REVIEW_REQUIRED' })), false)
+  })
+})
+
+describe('saved vendor replies', () => {
+  it('every reply is kept, the last one stays at the top level, and completing keeps the history', async () => {
+    orders = [order('o1')]
+    const hooks = orderVendHooks(supabase, 'o1')
+    await hooks.onVendorResponse({ stage: 'process-payment', responseCode: '96', message: 'JDBC' })
+    await hooks.onVendorResponse({ stage: 'payment-lookup', attempt: 1, error: 'timeout' })
+    await hooks.onVendorResponse({ stage: 'payment-lookup', attempt: 2, responseCode: '00' })
+    assert.equal(orders[0]!.vendor_response.responseCode, '00')
+    await applyVendResult(supabase, { orderId: 'o1', userId: 'user-1', amount: 100 }, result('SUCCESS', { raw: { tokenData: { stdToken: { units: '5' } } } }))
+    const saved = orders[0]!.vendor_response
+    assert.deepEqual(saved.replies.map((r: any) => r.responseCode ?? r.error), ['96', 'timeout', '00'])
+    assert.equal(saved.tokenData.stdToken.units, '5')
+  })
+
+  it('a late reply never overwrites a completed order (its token lives there)', async () => {
+    orders = [order('o1', { status: 'COMPLETED', vendor_response: { tokenData: {} } })]
+    await orderVendHooks(supabase, 'o1').onVendorResponse({ stage: 'payment-lookup', responseCode: '05' })
+    assert.deepEqual(orders[0]!.vendor_response, { tokenData: {} })
+  })
+
+  it('an order from before the history keeps its old reply; long histories keep the first and the newest', () => {
+    const old = { stage: 'process-payment', responseCode: '09' }
+    assert.deepEqual(readVendorReplies(old), [old])
+    assert.deepEqual(readVendorReplies(null), [])
+    let replies: any[] = []
+    for (let i = 0; i < MAX_VENDOR_REPLIES + 5; i++)
+      replies = appendVendorReply(replies, { attempt: i })
+    assert.equal(replies.length, MAX_VENDOR_REPLIES)
+    assert.equal(replies[0].attempt, 0)
+    assert.equal(replies.at(-1).attempt, MAX_VENDOR_REPLIES + 4)
   })
 })
 

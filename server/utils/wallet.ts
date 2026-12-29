@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { isTransientDbError, loadCheckoutPlans, resolveCheckoutAmount, toKobo } from './checkout-pricing'
 import { checkoutNetworkWarning, resolveCheckoutTarget } from './checkout-recipient'
+import { assertVendorAccepts } from './checkout-vendor-check'
 import { handleUtilityError } from './error-handler'
 
 const userIdSchema = z.object({
@@ -160,6 +161,13 @@ async function checkDuplicatePendingOrder(
   )
 }
 
+/** True when this key already has an order: a replay charges nothing, so it needs no vendor check. */
+async function isReplay(supabase: SupabaseClient<Database>, idempotencyKey: string): Promise<boolean> {
+  const { data, error } = await supabase.from('orders').select('id').eq('idempotency_key', idempotencyKey).limit(1)
+  // Unknown → treat as new: the vendor check runs, and the RPC still refuses to charge a used key
+  return !error && (data?.length ?? 0) > 0
+}
+
 const AMOUNT_MISMATCH_MESSAGE = 'Debited amount does not match the validated price; held for reconciliation'
 
 /** Flags an order whose recorded amount differs from the validated amount, so it is never fulfilled automatically. */
@@ -235,6 +243,9 @@ export async function debitRovelsubUserWallet(
         return duplicate
       }
     }
+
+    if (!await isReplay(supabase, validatedIdempotencyKey))
+      await assertVendorAccepts(supabase, [{ plan, target: validatedTarget, amount: validatedAmount }])
 
     const { data, error: rpcError } = await supabase.rpc(
       'process_subscription_debit',
@@ -330,6 +341,7 @@ export async function getRovelsubUserWallet(supabase: SupabaseClient<Database>, 
     return apiResponse.success({
       ...data,
       total_credited: totals.error ? null : Number(totals.data.total_credited),
+      total_cashback: totals.error ? null : Number(totals.data.total_cashback ?? 0),
       total_spent: totals.error ? null : Number(totals.data.total_spent),
     }, 'Wallet retrieved successfully')
   }
@@ -440,6 +452,9 @@ export async function debitRovelsubCartCheckout(
         )
       }
     }
+
+    if (!priorOrders?.length)
+      await assertVendorAccepts(supabase, validatedItems.map(item => ({ plan: plans.get(item.plan_id)!, target: item.target, amount: item.amount })))
 
     const { data, error: rpcError } = await supabase.rpc(
       'process_cart_checkout',

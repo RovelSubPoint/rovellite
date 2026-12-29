@@ -9,9 +9,9 @@ export type Supabase = ReturnType<typeof createAdminSupabaseClient>
 /**
  * What the vendor said:
  * SUCCESS         delivered
- * FAILED          the vendor definitively reported failure (CoralPay 06 + FAILED)
- * PENDING         still settling, or no vendor reply (transport error): requery
- * REVIEW_REQUIRED unresolved (CoralPay 25 / 96 / unknown / conflicting): manual review
+ * FAILED          the vendor definitively reported failure (CoralPay 06)
+ * PENDING         no final answer yet (CoralPay 09 / 68 / 96 / 05, transport error): requery
+ * REVIEW_REQUIRED unresolved (CoralPay 25 / unknown / conflicting): manual review
  * Whether any of these permits a refund is decided by reversal-policy.ts only.
  */
 export type VendStatus = 'SUCCESS' | 'PENDING' | 'FAILED' | 'REVIEW_REQUIRED'

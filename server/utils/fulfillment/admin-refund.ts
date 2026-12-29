@@ -1,7 +1,7 @@
 // Admin review of orders reconciliation can't settle: stale PENDING_FULFILLMENT
 // orders and orders held for review (financial_status REVIEW_REQUIRED, e.g.
-// CoralPay 06 / 25 / 96). Every refund decision is reversal-policy.ts's: under
-// the current policy only an order that never reached the vendor is refunded.
+// CoralPay 25). Every refund decision is reversal-policy.ts's: an order that never
+// reached the vendor, or that the vendor reports failed (06), is refunded.
 import type { Json } from '~~/types/supabase-schema'
 import type { RefundBasis, ReversalDeniedCode } from './reversal-policy'
 import type { Supabase, VendorAdapter } from './types'
@@ -9,12 +9,16 @@ import { createError } from 'h3'
 import { applyVendResult, orderVendHooks, rollbackOrder } from './order-state'
 import { coralPayReference, VENDOR_ADAPTERS } from './providers'
 import { decideReversal } from './reversal-policy'
+import { readVendorReplies } from './vendor-replies'
 
 /**
  * A pending order must be at least this old before it is listed or can be
  * refunded: well beyond in-request fulfillment and a reconcile run.
  */
 export const STALE_PENDING_MIN_AGE_MINUTES = 60
+
+/** CoralPay: a transaction with no final status after 24 hours should be sent to them. */
+export const ESCALATE_AFTER_MINUTES = 24 * 60
 
 const ORDER_COLUMNS = 'id, user_id, amount, target_identifier, status, financial_status, created_at, updated_at, error_message, vendor_request, vendor_response, subscription_plans(name, service_provider)'
 
@@ -47,6 +51,21 @@ function summarizeVendorResponse(json: Json | null): VendorResponseSummary | nul
   }
 }
 
+/**
+ * Why an admin should send this order's paymentReference to CoralPay:
+ * NO_VENDOR_RECORD (25; they check it before any refund) or PENDING_OVER_24H.
+ */
+export type EscalationReason = 'NO_VENDOR_RECORD' | 'PENDING_OVER_24H'
+
+function escalationReason(order: { status: string, created_at: string, vendor_request: Json | null }, replies: VendorResponseSummary[]): EscalationReason | null {
+  if (order.status !== 'PENDING_FULFILLMENT' || order.vendor_request === null)
+    return null
+  // A later timeout doesn't change what CoralPay last answered
+  if (replies.findLast(reply => reply.responseCode !== null)?.responseCode === '25')
+    return 'NO_VENDOR_RECORD'
+  return Date.parse(order.created_at) < Date.parse(cutoffIso(ESCALATE_AFTER_MINUTES)) ? 'PENDING_OVER_24H' : null
+}
+
 function cutoffIso(minutes: number): string {
   return new Date(Date.now() - minutes * 60_000).toISOString()
 }
@@ -68,6 +87,10 @@ export interface ReviewOrder {
   /** false → never sent to the vendor (e.g. held for an amount mismatch): refundable without a requery */
   dispatched: boolean
   lastVendorResponse: VendorResponseSummary | null
+  /** Every saved vendor answer, oldest first */
+  vendorReplies: VendorResponseSummary[]
+  /** Set when paymentReference should be sent to CoralPay */
+  escalate: EscalationReason | null
 }
 
 /**
@@ -104,22 +127,27 @@ export async function listReviewOrders(
   return [...byId.values()]
     .sort((a, b) => a.created_at.localeCompare(b.created_at))
     .slice(0, limit)
-    .map(order => ({
-      orderId: order.id,
-      userId: order.user_id,
-      amount: Number(order.amount),
-      targetIdentifier: order.target_identifier,
-      planName: order.subscription_plans?.name ?? null,
-      serviceProvider: order.subscription_plans?.service_provider ?? null,
-      paymentReference: order.subscription_plans?.service_provider === 'CORALPAY' ? coralPayReference(order.id) : null,
-      status: order.status,
-      financialStatus: order.financial_status,
-      createdAt: order.created_at,
-      updatedAt: order.updated_at,
-      errorMessage: order.error_message,
-      dispatched: order.vendor_request !== null,
-      lastVendorResponse: summarizeVendorResponse(order.vendor_response),
-    }))
+    .map((order) => {
+      const vendorReplies = readVendorReplies(order.vendor_response).flatMap(reply => summarizeVendorResponse(reply as Json) ?? [])
+      return {
+        orderId: order.id,
+        userId: order.user_id,
+        amount: Number(order.amount),
+        targetIdentifier: order.target_identifier,
+        planName: order.subscription_plans?.name ?? null,
+        serviceProvider: order.subscription_plans?.service_provider ?? null,
+        paymentReference: order.subscription_plans?.service_provider === 'CORALPAY' ? coralPayReference(order.id) : null,
+        status: order.status,
+        financialStatus: order.financial_status,
+        createdAt: order.created_at,
+        updatedAt: order.updated_at,
+        errorMessage: order.error_message,
+        dispatched: order.vendor_request !== null,
+        lastVendorResponse: summarizeVendorResponse(order.vendor_response),
+        vendorReplies,
+        escalate: escalationReason(order, vendorReplies),
+      }
+    })
 }
 
 export interface RefundEvidence {
@@ -147,9 +175,9 @@ export type AdminRefundResult
  * - FAILED, held for review         → policy decides from the stored outcome (no requery)
  * - dispatched, PENDING_FULFILLMENT → one final requery (never a vend), recorded
  *                                     on the order, then the policy decides
- * Under the current policy every vendor outcome is denied: SUCCESS →
- * VENDOR_CONFIRMED_DELIVERY (order COMPLETED), PENDING / requery failure →
- * REFUND_NOT_SAFE, 06 / 25 / 96 / unknown → REVERSAL_POLICY_UNCONFIRMED. No override.
+ * 06 → refund (VENDOR_FAILED). Denied: SUCCESS → VENDOR_CONFIRMED_DELIVERY
+ * (order COMPLETED), PENDING / requery failure → REFUND_NOT_SAFE,
+ * 25 / unknown → REVERSAL_POLICY_UNCONFIRMED. No override.
  */
 export async function adminRefundOrder(
   supabase: Supabase,

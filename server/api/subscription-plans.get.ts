@@ -2,9 +2,10 @@ import type { SubscriptionPlanResponse, SubscriptionPlanRow } from '#server/util
 import { createError, defineEventHandler, getQuery } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
+import { loadCashbackRules } from '#server/utils/cashback-rules'
 import { SAFE_SLUG_PATTERN, VALID_PRODUCT_TYPES } from '#server/utils/catalog-taxonomy'
 import { handleUtilityError } from '#server/utils/error-handler'
-import { transformPlan } from '#server/utils/plan-helpers'
+import { extractBillerInfo, isUnpricedTicket, safePrice, transformPlan } from '#server/utils/plan-helpers'
 import { CACHE_TTL, cacheKeys, getOrSet } from '#server/utils/redis-cache'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
@@ -54,7 +55,7 @@ async function fetchPlans(
   }
 
   // Fetch Plans
-  const selectClause = 'id, name, slug, price, product_type, service_provider, is_active, metadata, biller_id, billers(slug, category, group_slug)'
+  const selectClause = 'id, name, slug, price, product_type, service_provider, is_active, metadata, biller_id, billers(slug, category, group_slug, skip_validation)'
 
   let queryBuilder = adminSupabase
     .from('subscription_plans')
@@ -104,7 +105,14 @@ export default defineEventHandler(async (event) => {
       async () => {
         const adminSupabase = createAdminSupabaseClient()
         const rows = await fetchPlans(adminSupabase, query)
-        return rows.map(transformPlan)
+        const sellable = rows.filter(row => !isUnpricedTicket({
+          category: row.product_type,
+          price: safePrice(row.price),
+          skipValidation: extractBillerInfo(row.billers)?.skip_validation,
+        }))
+        const billerSlug = extractBillerInfo(rows[0]?.billers ?? null)?.slug
+        const rules = billerSlug ? await loadCashbackRules(adminSupabase, billerSlug) : []
+        return sellable.map(row => transformPlan(row, rules))
       },
       CACHE_TTL.SUBSCRIPTION_PLANS,
     )

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { verifyAuthToken } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
+import { recheckInBackground } from '#server/utils/fulfillment/recheck'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { getRovelsubUserTransactions } from '#server/utils/transaction/get-by-user'
 
@@ -36,6 +37,9 @@ export default defineEventHandler(async (event) => {
       targetUserId,
       Number.parseInt(limit),
     )
+
+    // The customer is looking at their purchases: settle any that are still pending
+    recheckInBackground(event, adminSupabase, targetUserId)
 
     return result
   }

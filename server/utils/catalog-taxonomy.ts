@@ -38,7 +38,19 @@ const PASSTHROUGH_CATEGORIES = new Set<ProductType>(['electricity', 'solar', 'pa
  * providers whose name doesn't say "solar". Solar mini-grid operators (Saba
  * Energy, Sossai, Privida, …) sell meter tokens and stay in electricity.
  */
-const SOLAR_KEYWORDS = ['solar'] as const
+const SOLAR_KEYWORDS = [
+  'solar',
+  // Not in CoralPay's sandbox list; expected on production under some spelling of these names
+  'huskpower',
+  'azuri',
+  'buypowergrid',
+  'beebeejump',
+  'zolaelectric',
+  'a1power',
+  'wavelength',
+] as const
+
+const SEPARATORS = /[^a-z0-9]/g
 
 const SOLAR_VENDOR_SLUGS = new Set([
   'LUMOS',
@@ -71,6 +83,8 @@ export const CATALOG: readonly CatalogItem[] = [
   { vendorSlug: 'AIRTEL_NIGERIA', slug: 'AIRTEL', name: 'Airtel', kind: 'telco' },
   { vendorSlug: 'GLO_NIGERIA', slug: 'GLO', name: 'Glo', kind: 'telco' },
   { vendorSlug: '9MOBILE_NIGERIA', slug: '9MOBILE', name: '9mobile', kind: 'telco' },
+  // Not in CoralPay's sandbox list; the slug is our best guess until they confirm it
+  { vendorSlug: 'MTN_POSTPAID', slug: 'MTN_POSTPAID', name: 'MTN Postpaid', kind: 'telco' },
   { vendorSlug: 'SMILE', slug: 'SMILE', name: 'Smile', kind: 'isp' },
   { vendorSlug: 'SPECTRANET', slug: 'SPECTRANET', name: 'Spectranet', kind: 'isp' },
   { vendorSlug: 'SWIFT_NETWORKS', slug: 'SWIFT', name: 'Swift', kind: 'isp' },
@@ -149,8 +163,9 @@ export function resolveBillerCategory(
   if (SOLAR_VENDOR_SLUGS.has((biller.slug ?? '').toUpperCase()))
     return 'solar'
 
-  const text = `${biller.slug ?? ''} ${biller.name ?? ''}`.toLowerCase()
-  return SOLAR_KEYWORDS.some(keyword => text.includes(keyword)) ? 'solar' : groupCategory
+  // Compared without spaces and underscores: BEE_BEE_JUMP and "BeeBee Jump" are one provider
+  const names = [biller.slug, biller.name].map(name => (name ?? '').toLowerCase().replace(SEPARATORS, ''))
+  return SOLAR_KEYWORDS.some(keyword => names.some(name => name.includes(keyword))) ? 'solar' : groupCategory
 }
 
 /**

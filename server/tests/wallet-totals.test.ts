@@ -17,8 +17,8 @@ function fakeDb(totals: { data: unknown, error: unknown }) {
 }
 
 it('returns the totals next to the balance', async () => {
-  const result: any = await getRovelsubUserWallet(fakeDb({ data: { total_credited: 13_000, total_spent: 3_200 }, error: null }), 'user-1')
-  assert.deepEqual([result.data.balance, result.data.total_credited, result.data.total_spent], [9_800, 13_000, 3_200])
+  const result: any = await getRovelsubUserWallet(fakeDb({ data: { total_credited: 13_000, total_cashback: 7, total_spent: 3_200 }, error: null }), 'user-1')
+  assert.deepEqual([result.data.balance, result.data.total_credited, result.data.total_cashback, result.data.total_spent], [9_800, 13_000, 7, 3_200])
 })
 
 it('still returns the wallet, with null totals, when they cannot be read', async () => {

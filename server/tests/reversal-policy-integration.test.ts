@@ -3,8 +3,7 @@
 // wallet ledger — end to end through the real routes, admin guard, services,
 // CoralPay adapter and transport, against a fake DB whose refund RPC mirrors
 // reverse_subscription_debit (refunded / status / amount guards, wallet credit,
-// unique reference). Under the current policy no CoralPay reply authorizes a
-// refund; only an order never sent to the vendor is refunded.
+// unique reference). Only 06, or an order never sent to the vendor, is refunded.
 // Vendor fixtures come from the VAS API v1.9.3 doc or real sandbox replies.
 // Run: pnpm test
 import assert from 'node:assert/strict'
@@ -167,6 +166,7 @@ const supabase = {
         patch = p
         return query
       },
+      single: async () => ({ data: rows().find(o => filters.every(f => f(o))) ?? null, error: null }),
       maybeSingle: async () => {
         const hit = rows().find(o => filters.every(f => f(o)))
         return { data: hit ? view(hit) : null, error: null }
@@ -176,7 +176,7 @@ const supabase = {
         if (patch) {
           writes++
           hits.forEach(o => Object.assign(o, patch))
-          return resolve({ error: null })
+          return resolve({ data: hits.map(o => ({ id: o.id })), error: null })
         }
         if (sortKey)
           hits = [...hits].sort((a, b) => String(a[sortKey!]).localeCompare(String(b[sortKey!])))
@@ -284,8 +284,8 @@ describe('CoralPay reply classification', () => {
     assert.equal(classify(docSuccess('ref_other')), 'REVIEW_REQUIRED')
   })
 
-  it('06 + FAILED (Invalid productType) → FAILURE_REVIEW_REQUIRED; requery → FAILED', async () => {
-    assert.equal(classify(failedVend(REF)), 'FAILURE_REVIEW_REQUIRED')
+  it('06 + FAILED (Invalid productType) → FAILURE; requery → FAILED', async () => {
+    assert.equal(classify(failedVend(REF)), 'FAILURE')
     vendorReplies = [failedVend(REF)]
     assert.equal((await requeryCoralPay(REF, hooks)).status, 'FAILED')
   })
@@ -370,16 +370,15 @@ describe('reconciliation decisions', () => {
     assert.equal(vendorUrls.length, 0)
   })
 
-  it('06 + FAILED → order FAILED, held for review, failure evidence kept; no credit, balance unchanged', async () => {
+  it('06 + FAILED → order FAILED + REFUNDED, evidence kept; wallet credited exactly once', async () => {
     debitOrder(O1)
     vendorReplies = [failedVend(`ref_${O1}`)]
     const s = await reconcilePendingOrders(supabase as any)
-    assert.equal(s.failedForReview, 1)
-    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REVIEW_REQUIRED'])
-    assert.equal(orders[0]!.vendor_response.responseCode, '06')
-    assert.equal(rpcCalls, 0)
-    assert.equal(credits(O1).length, 0)
-    assert.equal(balance(), 9_900)
+    assert.equal(s.refunded, 1)
+    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REFUNDED'])
+    assert.equal(orders[0]!.vendor_response.replies[0].responseCode, '06')
+    assert.equal(credits(O1).length, 1)
+    assert.equal(balance(), 10_000)
   })
 
   it('00 + CONFIRMED (doc sample) → COMPLETED, no refund, debit stands', async () => {
@@ -396,6 +395,9 @@ describe('reconciliation decisions', () => {
   for (const [label, reply] of [
     ['processing (09)', () => pendingVend(`ref_${O1}`, '09')],
     ['awaiting service provider (68)', () => pendingVend(`ref_${O1}`, '68')],
+    ['code 96', () => ({ error: true, status: 'failed', message: 'System malfunction', responseCode: '96', responseData: { paymentReference: `ref_${O1}`, statusCode: '96' } })],
+    ['rejected request (05)', () => httpError(401, { error: true, status: 'failed', message: 'Invalid Basic authentication header', responseCode: '05' })],
+    ['firewall block (HTTP 406)', () => httpError(406, '<html>')],
     ['lookup timeout', () => new Error('[GET] timeout')],
     ['HTTP 404 without envelope', () => httpError(404, '')],
     ['HTTP 500', () => httpError(500, '<html>')],
@@ -413,7 +415,6 @@ describe('reconciliation decisions', () => {
 
   for (const [label, reply] of [
     ['code 25 (no record)', () => httpError(404, SANDBOX_25)],
-    ['code 96', () => ({ error: true, status: 'failed', message: 'System malfunction', responseCode: '96', responseData: { paymentReference: `ref_${O1}`, statusCode: '96' } })],
     ['unknown code 77', () => ({ error: true, status: 'x', message: 'x', responseCode: '77' })],
     ['conflicting 00 + FAILED', () => ({ ...docSuccess(`ref_${O1}`), responseData: { ...docSuccess(`ref_${O1}`).responseData, vendStatus: 'FAILED' } })],
   ] as const) {
@@ -429,14 +430,13 @@ describe('reconciliation decisions', () => {
     })
   }
 
-  it('repeated reconciliation → no credit ever; settled / held orders are not requeried', async () => {
+  it('repeated reconciliation → one credit only; a refunded order is not requeried', async () => {
     debitOrder(O1)
     vendorReplies = [failedVend(`ref_${O1}`), failedVend(`ref_${O1}`)]
     await reconcilePendingOrders(supabase as any)
-    const second = await reconcilePendingOrders(supabase as any)
-    assert.equal(second.checked, 0)
-    assert.equal(credits(O1).length, 0)
-    assert.equal(balance(), 9_900)
+    assert.equal((await reconcilePendingOrders(supabase as any)).checked, 0)
+    assert.equal(credits(O1).length, 1)
+    assert.equal(balance(), 10_000)
   })
 
   it('already COMPLETED / FAILED orders are never selected', async () => {
@@ -486,8 +486,8 @@ describe('POST /api/admin/orders/:id/refund', () => {
     assert.equal(transactions.filter(t => t.type === 'credit').length, 0)
   })
 
-  it('uncertain outcome (09 / 68 / timeout / bare 404) → 409 REFUND_NOT_SAFE, no credit', async () => {
-    for (const reply of [pendingVend(`ref_${O1}`, '09'), pendingVend(`ref_${O1}`, '68'), new Error('[GET] timeout'), httpError(404, '')]) {
+  it('uncertain outcome (09 / 68 / 96 / timeout / bare 404) → 409 REFUND_NOT_SAFE, no credit', async () => {
+    for (const reply of [pendingVend(`ref_${O1}`, '09'), pendingVend(`ref_${O1}`, '68'), { error: true, status: 'failed', message: 'System malfunction', responseCode: '96' }, new Error('[GET] timeout'), httpError(404, '')]) {
       orders = []
       wallets.set(USER, 10_000)
       transactions = []
@@ -510,26 +510,17 @@ describe('POST /api/admin/orders/:id/refund', () => {
     assert.equal(balance(), 9_900)
   })
 
-  it('06 + FAILED → 409 REVERSAL_POLICY_UNCONFIRMED with evidence; FAILED + REVIEW_REQUIRED; repeat still blocked; no credit, no vend', async () => {
-    debitOrder(O1, { vendor_response: { stage: 'process-payment', responseCode: '06', message: 'Vend failed', error: null, recordedAt: ago(100) } })
+  it('06 + FAILED → refunded once (VENDOR_FAILED), admin recorded; repeat → 409; no vend', async () => {
+    debitOrder(O1)
     vendorReplies = [failedVend(`ref_${O1}`)]
-
     const r = await refund(O1)
-    assert.equal(r.http, 409)
-    assert.equal(r.json.error, 'REVERSAL_POLICY_UNCONFIRMED')
-    assert.equal(r.json.data.evidence.previousVendorResponse.responseCode, '06')
-    assert.equal(r.json.data.evidence.requery.status, 'FAILED')
-    assert.deepEqual([orders[0]!.status, orders[0]!.financial_status], ['FAILED', 'REVIEW_REQUIRED'])
-    assert.ok(logs.some(l => l.includes('"event":"admin.order_refund.result"') && l.includes('"adminUid":"admin-1"') && l.includes('REVERSAL_POLICY_UNCONFIRMED')))
-
-    // Repeat: no requery (stored outcome), still blocked
-    const again = await refund(O1)
-    assert.equal(again.json.error, 'REVERSAL_POLICY_UNCONFIRMED')
-    assert.equal(vendorUrls.length, 1)
-
-    assert.equal(rpcCalls, 0)
-    assert.equal(credits(O1).length, 0)
-    assert.equal(balance(), 9_900)
+    assert.equal(r.status, 200)
+    assert.equal(r.json.data.basis, 'VENDOR_FAILED')
+    assert.match(String(credits(O1)[0]!.metadata.error_message), /Admin refund by admin-1 \[VENDOR_FAILED\]/)
+    assert.ok(logs.some(l => l.includes('"event":"admin.order_refund.result"') && l.includes('"adminUid":"admin-1"') && l.includes('VENDOR_FAILED')))
+    assert.equal((await refund(O1)).status, 409)
+    assert.equal(credits(O1).length, 1)
+    assert.equal(balance(), 10_000)
     assert.equal(sentVend(), false)
   })
 
@@ -554,7 +545,6 @@ describe('POST /api/admin/orders/:id/refund', () => {
   })
 
   for (const [label, reply] of [
-    ['code 96', () => ({ error: true, status: 'failed', message: 'System malfunction', responseCode: '96' })],
     ['unknown code', () => ({ error: true, status: 'x', message: 'x', responseCode: '77' })],
     ['conflicting 06 + CONFIRMED', () => ({ ...failedVend(`ref_${O1}`), responseData: { ...failedVend(`ref_${O1}`).responseData, vendStatus: 'CONFIRMED' } })],
   ] as const) {

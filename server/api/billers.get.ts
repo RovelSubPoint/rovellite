@@ -6,6 +6,7 @@ import { apiResponse } from '#server/utils/api-response'
 import { resolveBillerLogo } from '#server/utils/biller-logos'
 import { isValidProductType, resolveCategory } from '#server/utils/catalog-taxonomy'
 import { handleUtilityError } from '#server/utils/error-handler'
+import { isUnpricedTicket, safePrice } from '#server/utils/plan-helpers'
 import { CACHE_TTL, cacheKeys, getOrSet } from '#server/utils/redis-cache'
 
 import { createAdminSupabaseClient } from '#server/utils/supabase'
@@ -105,11 +106,13 @@ async function fetchBillers(
     }))
   }
 
-  // Categories like electricity, solar, paytv, betting
+  // Categories like electricity, solar, paytv, betting. Only providers with something
+  // to buy: no active plan, or only tickets without a fare, would open an empty page.
   const { data: billers, error } = await adminSupabase
     .from('billers')
-    .select('id, name, slug, category, skip_validation')
+    .select('id, name, slug, category, skip_validation, subscription_plans!inner(price)')
     .eq('is_active', true)
+    .eq('subscription_plans.is_active', true)
     .eq('category', categoryLower)
     .order('name', { ascending: true })
 
@@ -118,7 +121,11 @@ async function fetchBillers(
     throw createError({ statusCode: 500, message: 'Failed to retrieve billers catalog' })
   }
 
-  return (billers ?? []).map(b => ({
+  const sellable = (billers ?? []).filter(b => b.subscription_plans.some(plan =>
+    !isUnpricedTicket({ category: b.category, price: safePrice(plan.price), skipValidation: b.skip_validation }),
+  ))
+
+  return sellable.map(b => ({
     id: b.id,
     name: b.name,
     slug: b.slug,

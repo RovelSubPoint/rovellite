@@ -19,7 +19,7 @@ const DENIED_MESSAGES = {
 /**
  * Admin API Endpoint: request a refund for an order needing review (see
  * `fulfillment/admin-refund.ts`). `fulfillment/reversal-policy.ts` decides; under
- * the current policy only an order never sent to the vendor is refunded. Every
+ * the current policy an order never sent to the vendor, or that the vendor reports failed (06), is refunded. Every
  * denial is a 409 with a stable code (VENDOR_CONFIRMED_DELIVERY, REFUND_NOT_SAFE,
  * REVERSAL_POLICY_UNCONFIRMED) and the vendor evidence. There is no override.
  * Automatically guarded by `server/middleware/admin-guard.ts` (requires admin role).

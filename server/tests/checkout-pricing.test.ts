@@ -24,7 +24,7 @@ g.setTimeout = (fn: () => void, ms?: number) => realSetTimeout(fn, (ms ?? 0) >= 
 interface Order { id: string, user_id: string, plan_id: string, idempotency_key: string, target_identifier: string, amount: number, status: string, financial_status: string, error_message: string | null, created_at: string, vendor_request?: unknown, vendor_response?: any }
 interface Db {
   wallets: Map<string, number>
-  plans: Map<string, { id: string, name: string, price: number, is_active: boolean, metadata: unknown, service_provider: string, billers?: { category: string, slug: string } }>
+  plans: Map<string, { id: string, name: string, price: number, is_active: boolean, metadata: unknown, service_provider: string, product_type?: string, billers?: { category?: string | null, slug?: string | null, vendor_slug?: string, skip_validation?: boolean } }>
   orders: Order[]
   transactions: { user_id: string, type: string, amount: number, reference: string }[]
   rpcCalls: { name: string, args: Record<string, any> }[]
@@ -43,7 +43,7 @@ const TELCO_PLAN = '44444444-4444-4444-8444-444444444444' // MTN airtime, biller
 const ISP_PLAN = '55555555-5555-4555-8555-555555555555' // Smile data, biller category isp
 
 function freshDb(): Db {
-  return {
+  const fresh: Db = {
     wallets: new Map([[USER, 10_000]]),
     plans: new Map([
       [FIXED_PLAN, { id: FIXED_PLAN, name: 'MTN 5 GB DATA BUNDLE MONTHLY', price: 3500, is_active: true, metadata: { coralpay: { packageSlug: 'mtn-5gb' } }, service_provider: 'CORALPAY' }],
@@ -56,6 +56,12 @@ function freshDb(): Db {
     transactions: [],
     rpcCalls: [],
   }
+  // As the catalog sync stores them: a CoralPay package id, and a biller that needs no customer check
+  for (const [i, plan] of [...fresh.plans.values()].entries()) {
+    ;(plan.metadata as any).coralpay.packageId = i + 1
+    plan.billers = { vendor_slug: 'VENDOR', skip_validation: true, ...plan.billers }
+  }
+  return fresh
 }
 
 let seq = 0
@@ -183,8 +189,34 @@ g.__testSupabase = fakeSupabase
 
 // ── CoralPay mock ──────────────────────────────────────────────────────────
 type VendorReply = Record<string, unknown> | 'TIMEOUT'
-let vendor: { pay: VendorReply[], lookup: VendorReply[], payBodies: Record<string, any>[] }
+let vendor: {
+  pay: VendorReply[]
+  lookup: VendorReply[]
+  payBodies: Record<string, any>[]
+  /** Answer to the package enquiry; default: the package at our own price */
+  livePackage?: VendorReply
+  /** Answer to the customer enquiry; default: found */
+  customer?: VendorReply
+  /** Price and customer enquiries made, in order */
+  enquiries: string[]
+}
 g.$fetch = async (url: string, opts: { body?: Record<string, any> }) => {
+  if (url.includes('/packages/')) {
+    vendor.enquiries.push('price')
+    const id = Number(url.split('/').at(-1))
+    const plan = [...db.plans.values()].find(p => (p.metadata as any).coralpay.packageId === id)
+    const reply = vendor.livePackage ?? { error: false, responseCode: '00', responseData: { id, slug: (plan?.metadata as any)?.coralpay.packageSlug, amount: plan?.price } }
+    if (reply === 'TIMEOUT')
+      throw new Error('[GET] timeout')
+    return reply
+  }
+  if (url.includes('customer-lookup')) {
+    vendor.enquiries.push('customer')
+    const reply = vendor.customer ?? { error: false, responseCode: '00', responseData: { customer: {} } }
+    if (reply === 'TIMEOUT')
+      throw new Error('[POST] timeout')
+    return reply
+  }
   const isPay = url.includes('process-payment')
   if (isPay)
     vendor.payBodies.push(opts.body!)
@@ -230,7 +262,7 @@ async function settled(orderId: string) {
 const silence = { warn: console.warn, error: console.error }
 beforeEach(() => {
   db = freshDb()
-  vendor = { pay: [], lookup: [], payBodies: [] }
+  vendor = { pay: [], lookup: [], payBodies: [], enquiries: [] }
   storage.clear()
   console.warn = () => {}
   console.error = () => {}
@@ -388,14 +420,14 @@ for (const path of ['/api/checkout', '/api/checkout/subscribe']) {
       assert.equal(db.transactions.filter(t => t.type === 'CREDIT').length, 0)
     })
 
-    it('explicit vendor failure (06 + FAILED) → FAILED, held for review, NOT refunded (reversal policy)', async () => {
+    it('explicit vendor failure (06 + FAILED) → FAILED and refunded once', async () => {
       vendor.pay.push({ error: true, status: 'failed', message: 'failed', responseCode: '06', responseData: { statusCode: '06', vendStatus: 'FAILED' } })
       const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
       const order = await settled(r.json.data.orderId)
       assert.equal(order.status, 'FAILED')
-      assert.equal(order.financial_status, 'REVIEW_REQUIRED')
-      assert.equal(balance(), 6500)
-      assert.equal(db.transactions.filter(t => t.type === 'CREDIT').length, 0)
+      assert.equal(order.financial_status, 'REFUNDED')
+      assert.equal(balance(), 10_000)
+      assert.equal(db.transactions.filter(t => t.type === 'CREDIT').length, 1)
     })
 
     it('inactive plan → 400 before any debit', async () => {
@@ -579,9 +611,118 @@ describe('staging incident follow-ups', () => {
     const r = await post(path, { idempotencyKey: key(), subscriptionPlanId: FIXED_PLAN, targetIdentifier: '08012345678' })
     const order = await settled(r.json.data.orderId)
     assert.equal(order.status, 'FAILED')
-    assert.equal(order.financial_status, 'REVIEW_REQUIRED')
+    assert.equal(order.financial_status, 'REFUNDED')
     assert.equal(order.vendor_response.responseCode, '06')
     assert.equal(order.vendor_response.stage, 'payment-lookup')
+    assert.deepEqual(order.vendor_response.replies.map((x: any) => x.responseCode), ['09', '06'])
+  })
+})
+
+describe('price and customer are checked with CoralPay before charging', () => {
+  const pkg = (packageSlug: string, amount: number | null) => ({ error: false, responseCode: '00', responseData: { id: 1, slug: packageSlug, amount } })
+  const buy = (planId = FIXED_PLAN, extra: Record<string, unknown> = {}) =>
+    post('/api/checkout/subscribe', { idempotencyKey: key(), subscriptionPlanId: planId, targetIdentifier: '08012345678', ...extra })
+  function assertNothingCharged(r: { json: Record<string, any> }) {
+    assert.match(r.json.message, /Nothing was charged/)
+    assert.equal(db.rpcCalls.length, 0)
+    assert.equal(db.orders.length, 0)
+    assert.equal(balance(), 10_000)
+    assert.equal(vendor.payBodies.length, 0)
+  }
+
+  it('price changed → 409 with the new price, saved so a retry works', async () => {
+    vendor.livePackage = pkg('MTN-5GB', 4000)
+    const r = await buy()
+    assert.equal(r.status, 409)
+    assert.match(r.json.message, /now ₦4,000/)
+    assertNothingCharged(r)
+    assert.equal(db.plans.get(FIXED_PLAN)!.price, 4000)
+    vendor.pay.push(ok())
+    assert.equal((await buy()).http, 202)
+    assert.equal(balance(), 6000)
+  })
+
+  it('CoralPay unreachable, busy (05) or without a price for a priced plan → 503; our price is left alone', async () => {
+    for (const reply of ['TIMEOUT', { error: true, responseCode: '05', message: 'Invalid Basic authentication header' }, pkg('mtn-5gb', 0)] as VendorReply[]) {
+      vendor.livePackage = reply
+      const r = await buy()
+      assert.equal(r.status, 503)
+      assertNothingCharged(r)
+      assert.equal(db.plans.get(FIXED_PLAN)!.price, 3500)
+    }
+  })
+
+  it('package no longer listed, or its id now belongs to another package → 409', async () => {
+    for (const reply of [{ error: true, responseCode: '25', message: 'not found' }, { error: false, responseCode: '00', responseData: [] }] as VendorReply[]) {
+      vendor.livePackage = reply
+      const r = await buy()
+      assert.equal(r.status, 409)
+      assert.match(r.json.message, /no longer available/)
+      assertNothingCharged(r)
+    }
+  })
+
+  it('a ticket with no fare (Anambra bus) can\'t be bought at a made-up amount; a toll top-up and airtime can', async () => {
+    const plan = db.plans.get(AIRTIME_PLAN)!
+    plan.product_type = 'transport'
+    const r = await buy(AIRTIME_PLAN, { amount: 100 })
+    assert.equal(r.status, 409)
+    assertNothingCharged(r)
+
+    plan.billers!.skip_validation = false // needs a card number: a top-up
+    assert.equal((await buy(AIRTIME_PLAN, { amount: 100 })).http, 202)
+    plan.product_type = 'airtime'
+    plan.billers!.skip_validation = true
+    assert.equal((await buy(AIRTIME_PLAN, { amount: 100, confirmDuplicate: true })).http, 202)
+  })
+
+  it('variable plan that now has a fixed price → only that price is accepted', async () => {
+    vendor.livePackage = pkg('mtn-vtup', 500)
+    assert.equal((await buy(AIRTIME_PLAN, { amount: 100 })).status, 409)
+    assert.equal(db.plans.get(AIRTIME_PLAN)!.price, 0)
+    assert.equal((await buy(AIRTIME_PLAN, { amount: 500 })).http, 202)
+  })
+
+  it('customer not found → 400; CoralPay could not answer (96, timeout) → 503', async () => {
+    db.plans.get(FIXED_PLAN)!.billers!.skip_validation = false
+    for (const [reply, status] of [
+      [{ error: true, responseCode: '25', message: 'not found' }, 400],
+      [{ error: true, responseCode: '96', message: 'malfunction' }, 503],
+      ['TIMEOUT', 503],
+    ] as [VendorReply, number][]) {
+      vendor.customer = reply
+      const r = await buy()
+      assert.equal(r.status, status)
+      assertNothingCharged(r)
+    }
+    vendor.customer = undefined
+    assert.equal((await buy()).http, 202)
+  })
+
+  it('a biller that needs no validation is not asked about the customer', async () => {
+    await buy()
+    assert.deepEqual(vendor.enquiries, ['price'])
+  })
+
+  it('replayed key → original order, even while CoralPay is down', async () => {
+    vendor.pay.push(ok())
+    const idempotencyKey = key()
+    const first = await buy(FIXED_PLAN, { idempotencyKey })
+    vendor.livePackage = 'TIMEOUT'
+    const replay = await buy(FIXED_PLAN, { idempotencyKey })
+    assert.equal(replay.json.data.orderId, first.json.data.orderId)
+    assert.equal(replay.json.data.alreadyProcessed, true)
+    assert.deepEqual(vendor.enquiries, ['price'])
+  })
+
+  it('cart: one bad item → nothing in the cart is charged; one price enquiry per plan', async () => {
+    db.plans.get(CHEAP_PLAN)!.billers!.skip_validation = false
+    vendor.customer = { error: true, responseCode: '25', message: 'not found' }
+    const item = (productId: string, amount: number, customerReference: string) => ({ productId, productName: 'x', amount, billerId: 'b', customerReference })
+    const r = await post('/api/checkout', { idempotencyKey: key(), totalAmount: 7100, cartItems: [item(FIXED_PLAN, 3500, '08012345678'), item(FIXED_PLAN, 3500, '08012345679'), item(CHEAP_PLAN, 100, '08012345678')] })
+    assert.equal(r.status, 400)
+    assertNothingCharged(r)
+    assert.deepEqual(vendor.enquiries, ['price', 'price', 'customer'])
   })
 })
 
