@@ -64,6 +64,20 @@
       "when": 1798462329347,
       "tag": "0008_wallet_totals",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798536218392,
+      "tag": "0009_cashback_rules",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798536219137,
+      "tag": "0010_order_cashback",
+      "breakpoints": true
     }
   ]
 }
