@@ -4,6 +4,7 @@
 import type { Json } from '~~/types/supabase-schema'
 import type { VendHooks, VendResult } from '#server/utils/fulfillment/types'
 import type { CoralPayBaseResponse, CoralPayProcessPaymentPayload, CoralPayTransactionData } from '#shared/types/coralpay'
+import type { CoralPayStage } from './response-classifier'
 import { CoralPayOutcomeUnknownError, paymentLookup, processPayment } from '#server/utils/coralpay-service'
 import { classifyCoralPayResponse } from './response-classifier'
 
@@ -23,13 +24,13 @@ function describeError(error: unknown): string {
   return `${error instanceof Error ? error.message : String(error)}${cause}`
 }
 
-/** A CoralPay reply as a VendResult. 06 + FAILED becomes FAILED: whether that is refundable is not decided here. */
-function toVendResult(response: CoralPayBaseResponse<CoralPayTransactionData>, paymentReference: string): VendResult {
-  const { classification, transactionId, token, reason } = classifyCoralPayResponse(response, paymentReference)
+/** A CoralPay reply as a VendResult. Whether FAILED is refundable is not decided here. */
+function toVendResult(response: CoralPayBaseResponse<CoralPayTransactionData>, paymentReference: string, stage: CoralPayStage): VendResult {
+  const { classification, transactionId, token, reason } = classifyCoralPayResponse(response, paymentReference, stage)
   switch (classification) {
     case 'SUCCESS':
       return { status: 'SUCCESS', vendorTxId: transactionId ?? null, token: token ?? null, raw: response.responseData as Record<string, Json> }
-    case 'FAILURE_REVIEW_REQUIRED':
+    case 'FAILURE':
       return { status: 'FAILED', vendorTxId: transactionId ?? null, token: null, raw: null, reason }
     case 'PENDING':
       return { status: 'PENDING', vendorTxId: null, token: null, raw: null, reason }
@@ -51,7 +52,7 @@ async function lookupOnce(paymentReference: string, hooks: VendHooks, attempt?: 
   try {
     const response = await paymentLookup({ paymentReference })
     await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, ...pickVendorFields(response) })
-    return { result: toVendResult(response, paymentReference), replied: true }
+    return { result: toVendResult(response, paymentReference, 'payment-lookup'), replied: true }
   }
   catch (error) {
     await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, error: describeError(error) })
@@ -63,7 +64,7 @@ async function lookupOnce(paymentReference: string, hooks: VendHooks, attempt?: 
 
 /**
  * One vend transaction enquiry (payment-lookup). Never re-sends the payment.
- * A network error → PENDING; 25 / 96 / unknown / conflicting → REVIEW_REQUIRED.
+ * No final answer (09 / 68 / 96 / 05 / network error) → PENDING; 25 / unknown / conflicting → REVIEW_REQUIRED.
  */
 export async function requeryCoralPay(paymentReference: string, hooks: VendHooks, attempt?: number): Promise<VendResult> {
   return (await lookupOnce(paymentReference, hooks, attempt)).result
@@ -71,7 +72,7 @@ export async function requeryCoralPay(paymentReference: string, hooks: VendHooks
 
 /**
  * Requeries with exponential backoff until the vend settles (SUCCESS / FAILED).
- * 25 / 96 keep polling too: a lookup can't move money, and the vend may still
+ * 25 keeps polling too: a lookup can't move money, and the vend may still
  * settle. Exhausted → the last CoralPay reply decides REVIEW_REQUIRED vs PENDING.
  */
 async function pollUntilSettled(paymentReference: string, hooks: VendHooks, lastReply: VendResult | null): Promise<VendResult> {
@@ -112,6 +113,6 @@ export async function vendCoralPay(request: CoralPayVendRequest, hooks: VendHook
   }
 
   await hooks.onVendorResponse({ stage: 'process-payment', ...pickVendorFields(response) })
-  const result = toVendResult(response, payload.paymentReference)
+  const result = toVendResult(response, payload.paymentReference, 'process-payment')
   return isSettled(result) ? result : pollUntilSettled(payload.paymentReference, hooks, result)
 }

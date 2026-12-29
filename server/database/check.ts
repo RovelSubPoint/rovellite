@@ -2,6 +2,7 @@
 //   1. deposits credited 100x too much (kobo stored as naira, before the webhook fix)
 //   2. public functions that anon/authenticated can still execute
 //   3. wallets whose balance differs from the sum of their transactions
+//   4. providers on sale that earn no cashback (betting left out: it never does)
 //
 // Run: pnpm db:check   (targets DATABASE_URL; changes nothing)
 import process from 'node:process'
@@ -56,6 +57,22 @@ async function main() {
       console.warn(`\nWallets that do not match their transactions: ${drifted.length}`)
       for (const w of drifted)
         console.warn(`  - user ${w.user_id}: balance ${w.balance}, transactions add up to ${w.ledger}`)
+
+      const [rules] = await tx`SELECT to_regclass('public.cashback_rules') IS NOT NULL AS ready`
+      if (!rules?.ready) {
+        console.warn('\nCashback: migration 0009 is not applied here')
+        return
+      }
+      const noCashback = await tx`
+        SELECT b.slug, b.name, b.category
+        FROM public.billers b
+        WHERE b.is_active AND b.category <> 'betting'
+          AND EXISTS (SELECT 1 FROM public.subscription_plans p WHERE p.biller_id = b.id AND p.is_active)
+          AND NOT EXISTS (SELECT 1 FROM public.cashback_rules r WHERE r.biller_slug = lower(b.slug) AND r.is_active)
+        ORDER BY b.category, b.slug`
+      console.warn(`\nProviders without a cashback rate: ${noCashback.length}`)
+      for (const b of noCashback)
+        console.warn(`  - ${b.category}: ${b.slug} (${b.name})`)
     })
   }
   finally {

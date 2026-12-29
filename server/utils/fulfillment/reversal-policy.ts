@@ -2,18 +2,14 @@
 // reconciliation and the admin refund all ask here; none of them decide from
 // vendor codes themselves.
 //
-// CoralPay VAS API v1.9.3 (p.20) lists 00, 68, 09, 06, 25 and 96 as codes on
-// which funds SHOULD NOT be reversed, and CoralPay has not yet clarified 06 /
-// FAILED in writing. Until it does, no vendor outcome authorizes a refund: only
-// an order that never reached the vendor may be refunded.
+// CoralPay support confirmed in writing (Dec 2026) that 06 is a failed transaction
+// and should be refunded. That replaces VAS API v1.9.3 p.20 for 06 only: 00, 09,
+// 68, 25 and 96 are still never refunded (a 96 has been seen to become 00 seconds
+// later; for 25 CoralPay wants the payment reference before any refund).
 import type { VendStatus } from './types'
 
-/**
- * Vendor outcomes that authorize a refund. EMPTY until CoralPay confirms in
- * writing that 06 / FAILED is final and reversible; then add 'FAILED' here
- * (and flip its test). FAILED orders under review become refundable with no migration.
- */
-export const REVERSIBLE_VENDOR_OUTCOMES: readonly VendStatus[] = []
+/** Vendor outcomes that authorize a refund. Never add one CoralPay has not confirmed in writing. */
+export const REVERSIBLE_VENDOR_OUTCOMES: readonly VendStatus[] = ['FAILED']
 
 export type RefundBasis = 'NOT_DISPATCHED' | 'VENDOR_FAILED'
 
@@ -31,7 +27,8 @@ export type ReversalInput
  * not dispatched (nothing reached the vendor)   → allowed, NOT_DISPATCHED
  * SUCCESS                                       → denied, VENDOR_CONFIRMED_DELIVERY
  * PENDING (may still settle)                    → denied, REFUND_NOT_SAFE
- * FAILED / REVIEW_REQUIRED, unless listed above → denied, REVERSAL_POLICY_UNCONFIRMED
+ * FAILED (06)                                   → allowed, VENDOR_FAILED
+ * REVIEW_REQUIRED (25 / unknown / conflicting)  → denied, REVERSAL_POLICY_UNCONFIRMED
  * There is no override.
  */
 export function decideReversal(
@@ -49,6 +46,6 @@ export function decideReversal(
     default:
       return reversibleOutcomes.includes(input.outcome)
         ? { allowed: true, basis: 'VENDOR_FAILED' }
-        : { allowed: false, code: 'REVERSAL_POLICY_UNCONFIRMED', reason: 'CoralPay has not confirmed in writing that this outcome may be reversed (VAS API v1.9.3 p.20)' }
+        : { allowed: false, code: 'REVERSAL_POLICY_UNCONFIRMED', reason: 'CoralPay has not confirmed in writing that this outcome may be reversed' }
   }
 }

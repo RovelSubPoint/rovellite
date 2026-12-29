@@ -4,7 +4,9 @@
 // decided by reversal-policy.ts.
 import type { Json } from '~~/types/supabase-schema'
 import type { Supabase, VendHooks, VendorInteraction, VendResult } from './types'
+import { creditCashback } from './cashback'
 import { decideReversal } from './reversal-policy'
+import { appendVendorReply, loadVendorReplies } from './vendor-replies'
 
 export const PENDING_RECONCILIATION_MESSAGE = 'Vendor outcome unknown; awaiting reconciliation'
 
@@ -13,11 +15,12 @@ export const PENDING_RECONCILIATION_MESSAGE = 'Vendor outcome unknown; awaiting 
  * Conditional on PENDING_FULFILLMENT so a settled order is never flipped.
  */
 async function markOrderCompleted(supabase: Supabase, orderId: string, result: VendResult): Promise<void> {
+  const replies = await loadVendorReplies(supabase, orderId)
   const { error: updateError } = await supabase
     .from('orders')
     .update({
       status: 'COMPLETED',
-      vendor_response: result.raw,
+      vendor_response: replies.length > 0 ? { ...result.raw, replies } : result.raw,
       vendor_tx_id: result.vendorTxId,
       fulfillment_token: result.token,
       updated_at: new Date().toISOString(),
@@ -37,6 +40,7 @@ export async function flagForReconciliation(supabase: Supabase, orderId: string)
     .from('orders')
     .update({ error_message: PENDING_RECONCILIATION_MESSAGE, updated_at: new Date().toISOString() })
     .eq('id', orderId)
+    .eq('status', 'PENDING_FULFILLMENT')
   if (flagError) {
     console.error('[fulfillment] Failed to flag order for reconciliation:', { orderId, error: flagError.message })
   }
@@ -112,8 +116,8 @@ export async function rollbackOrder(
 
 /**
  * Persistence hooks for a vendor adapter: the request before dispatch, and
- * every vendor exchange whatever its outcome, so a PENDING or FAILED order
- * shows what the vendor last said. Best effort: failed writes are logged, never thrown.
+ * every vendor exchange whatever its outcome: the latest at the top level of
+ * vendor_response, all of them in its `replies`. Best effort: failed writes are logged, never thrown.
  */
 export function orderVendHooks(supabase: Supabase, orderId: string): VendHooks {
   return {
@@ -133,7 +137,13 @@ export function orderVendHooks(supabase: Supabase, orderId: string): VendHooks {
         error: interaction.error ?? null,
         recordedAt: new Date().toISOString(),
       }
-      const { error } = await supabase.from('orders').update({ vendor_response: vendorResponse }).eq('id', orderId)
+      const replies = appendVendorReply(await loadVendorReplies(supabase, orderId), vendorResponse)
+      // Only while pending: a late reply must not overwrite a completed order's token
+      const { error } = await supabase
+        .from('orders')
+        .update({ vendor_response: { ...vendorResponse, replies } })
+        .eq('id', orderId)
+        .eq('status', 'PENDING_FULFILLMENT')
       if (error) {
         console.error('[fulfillment] Failed to record vendor response:', { orderId, stage: interaction.stage, error: error.message })
       }
@@ -141,18 +151,22 @@ export function orderVendHooks(supabase: Supabase, orderId: string): VendHooks {
   }
 }
 
+/** What applyVendResult did with the order. REVIEW: held for an admin, no money moved. */
+export type AppliedOutcome = 'COMPLETED' | 'PENDING' | 'REFUNDED' | 'REVIEW'
+
 /**
  * Applies a vend result to its order:
- * SUCCESS → COMPLETED (a failed write is flagged, never refunded: value was delivered);
+ * SUCCESS → COMPLETED, then cashback (a failed write is flagged, never refunded: value was delivered);
  * PENDING → flagged for reconciliation (NEVER reversed);
- * FAILED / REVIEW_REQUIRED → refunded only if reversal-policy allows it;
- *   otherwise held for review (FAILED / PENDING_FULFILLMENT + REVIEW_REQUIRED).
+ * FAILED / REVIEW_REQUIRED → refunded only if reversal-policy allows it (06 does);
+ *   otherwise, or if the refund itself fails, held for review
+ *   (FAILED / PENDING_FULFILLMENT + REVIEW_REQUIRED).
  */
 export async function applyVendResult(
   supabase: Supabase,
   order: { orderId: string, userId: string, amount: number },
   result: VendResult,
-): Promise<void> {
+): Promise<AppliedOutcome> {
   const { orderId, userId, amount } = order
 
   if (result.status === 'SUCCESS') {
@@ -161,24 +175,30 @@ export async function applyVendResult(
     }
     catch {
       await flagForReconciliation(supabase, orderId)
+      return 'PENDING'
     }
-    return
+    await creditCashback(supabase, orderId)
+    return 'COMPLETED'
   }
 
   if (result.status === 'PENDING') {
     console.warn(`[fulfillment] Outcome unknown for order ${orderId} (${result.reason}). Left as PENDING_FULFILLMENT.`)
     await flagForReconciliation(supabase, orderId)
-    return
+    return 'PENDING'
   }
 
   const reason = result.reason || (result.status === 'FAILED' ? 'Vendor rejected the transaction' : 'Vendor outcome unresolved')
   const decision = decideReversal({ dispatched: true, outcome: result.status })
   if (decision.allowed) {
     console.error('[fulfillment] Vendor rejected order; refunding:', { orderId, basis: decision.basis, error: reason })
-    await rollbackOrder(supabase, orderId, userId, amount, `[${decision.basis}] ${reason}`)
-    return
+    if (await rollbackOrder(supabase, orderId, userId, amount, `[${decision.basis}] ${reason}`))
+      return 'REFUNDED'
+    // Left pending, a later lookup could answer 25 and hide the failure: keep it for the admin refund
+    await markForReview(supabase, orderId, result, `Review required (REFUND_FAILED): ${reason}`)
+    return 'REVIEW'
   }
 
   console.warn('[fulfillment] Order held for review; no refund:', { orderId, vendStatus: result.status, policy: decision.code, reason })
   await markForReview(supabase, orderId, result, `Review required (${decision.code}): ${reason}`)
+  return 'REVIEW'
 }

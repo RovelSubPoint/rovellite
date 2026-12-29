@@ -263,6 +263,8 @@ export const orders = pgTable('orders', {
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
   vendorTxId: varchar('vendor_tx_id', { length: 100 }),
   fulfillmentToken: text('fulfillment_token'),
+  // null: not worked out yet; 0: none due; otherwise the amount credited (credit_order_cashback)
+  cashbackAmount: numeric('cashback_amount', { precision: 12, scale: 2 }),
 }, table => [
   index('idx_orders_idempotency_key').using('btree', table.idempotencyKey.asc().nullsLast().op('text_ops')),
   index('idx_orders_user_id').using('btree', table.userId.asc().nullsLast().op('text_ops')),
@@ -278,6 +280,23 @@ export const orders = pgTable('orders', {
     name: 'orders_user_id_fkey',
   }),
   unique('orders_idempotency_key_key').on(table.idempotencyKey),
+]).enableRLS()
+
+// A provider without a rule earns no cashback. A rule with plan_slug covers only that plan.
+export const cashbackRules = pgTable('cashback_rules', {
+  id: uuid().defaultRandom().primaryKey().notNull(),
+  billerSlug: text('biller_slug').notNull(), // billers.slug in lower case
+  planSlug: text('plan_slug'),
+  ratePercent: numeric('rate_percent', { precision: 5, scale: 3 }).notNull(),
+  maxAmount: numeric('max_amount', { precision: 12, scale: 2 }).notNull(),
+  isActive: boolean('is_active').default(true).notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+  updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, table => [
+  unique('cashback_rules_biller_plan_key').on(table.billerSlug, table.planSlug).nullsNotDistinct(),
+  check('cashback_rules_rate_check', sql`rate_percent > 0 AND rate_percent <= 100`),
+  check('cashback_rules_max_check', sql`max_amount > 0`),
+  check('cashback_rules_slug_check', sql`biller_slug = lower(biller_slug)`),
 ]).enableRLS()
 
 export const auditPlanSnapshot = pgTable('audit_plan_snapshot', {

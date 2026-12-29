@@ -2,12 +2,15 @@
 // Used by: subscription-plans.get.ts, cart-validation.post.ts
 // Any route that touches subscription_plans + billers should import from here.
 
+import type { CashbackOffer, CashbackRuleRow } from '#server/utils/cashback-rules'
 import { resolveBillerLogo } from '#server/utils/biller-logos'
+import { cashbackOffer } from '#server/utils/cashback-rules'
 // Interfaces
 
 export interface PlanMetadata {
   coralpay?: {
     packageSlug?: string
+    packageId?: number
     billerSlug?: string
     isVariableAmount?: boolean
   }
@@ -47,6 +50,8 @@ export interface SubscriptionPlanResponse {
   serviceProvider: string
   billerSlug: string | null
   image: string
+  /** null when buying this plan earns no cashback */
+  cashback: CashbackOffer | null
   // metadata intentionally excluded — internal vendor config not sent to client
 }
 
@@ -78,6 +83,14 @@ export function isVariableAmountPlan(rawPrice: number, metadata: PlanMetadata): 
 }
 
 /**
+ * A transport ticket CoralPay lists without a fare. Not "enter any amount": those
+ * top-ups check the customer first (skip_validation false). Can't be bought until priced.
+ */
+export function isUnpricedTicket(plan: { category?: string | null, price: number, skipValidation?: boolean | null }): boolean {
+  return plan.category === 'transport' && plan.price === 0 && plan.skipValidation === true
+}
+
+/**
  * Safely coerces a DB price value to a number.
  * Guards against NaN when price is null or a non-numeric string.
  */
@@ -90,7 +103,7 @@ export function safePrice(value: unknown): number {
  * Transforms a raw DB subscription plan row into a clean client-facing shape.
  * Single source of truth for plan serialisation — used by listing and detail routes.
  */
-export function transformPlan(plan: SubscriptionPlanRow): SubscriptionPlanResponse {
+export function transformPlan(plan: SubscriptionPlanRow, cashbackRules: CashbackRuleRow[] = []): SubscriptionPlanResponse {
   const metadata = (plan.metadata ?? {}) as PlanMetadata
   const billerInfo = extractBillerInfo(plan.billers)
   const billerSlug = resolveBillerSlug(billerInfo, metadata)
@@ -107,5 +120,6 @@ export function transformPlan(plan: SubscriptionPlanRow): SubscriptionPlanRespon
     serviceProvider: plan.service_provider,
     billerSlug,
     image: resolveBillerLogo(billerInfo?.slug ?? billerSlug, billerInfo?.category),
+    cashback: cashbackOffer(cashbackRules, plan.slug),
   }
 }

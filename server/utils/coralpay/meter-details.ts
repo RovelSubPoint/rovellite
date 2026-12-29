@@ -20,6 +20,14 @@ function field(source: Json | undefined, ...names: string[]): string | null {
 }
 
 /**
+ * CoralPay's own message to the customer on a completed order ("Your payment of … was
+ * successful. Token: …"). The only place a service without a token field can show its result.
+ */
+export function readCustomerMessage(vendorResponse: Json): string | null {
+  return field(vendorResponse, 'customerMessage')
+}
+
+/**
  * What an electricity customer needs besides the main token, read from the
  * CoralPay reply stored on a completed order. Null for anything else. Picks named
  * fields only: the rest of the reply (our CoralPay balance, customer data) stays private.

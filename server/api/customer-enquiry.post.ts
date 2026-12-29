@@ -8,6 +8,16 @@ import { extractBillerInfo, isVariableAmountPlan, safePrice } from '#server/util
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { customerEnquiryPayloadSchema } from '#shared/validations/coralpay.schema'
 
+/** Some billers (Bet9ja, PHEDC) leave customerName empty and fill first/last name or `name` instead. */
+function withCustomerName<T>(data: T): T {
+  const customer = (data as { customer?: Record<string, unknown> } | null)?.customer
+  if (!customer)
+    return data
+  const text = (key: string) => typeof customer[key] === 'string' ? customer[key].trim() : ''
+  const customerName = text('customerName') || `${text('firstName')} ${text('lastName')}`.trim() || text('name')
+  return { ...data, customer: { ...customer, customerName } }
+}
+
 export default defineEventHandler(async (event) => {
   try {
     // Auth Guard — customer enquiry returns user account holder details
@@ -127,7 +137,7 @@ export default defineEventHandler(async (event) => {
     }
 
     return apiResponse.success(
-      lookupResult.responseData,
+      withCustomerName(lookupResult.responseData),
       lookupResult.message || 'Customer lookup successful',
     )
   }

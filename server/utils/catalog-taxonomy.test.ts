@@ -42,6 +42,13 @@ assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug: 'IK
 // Solar providers whose name lacks the keyword come from the vendor slug list (any case)
 for (const slug of ['LUMOS', 'green_light_planet', 'CLOUD_ENERGY', 'a4t'])
   assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug, name: slug }), 'solar', slug)
+// Expected on production only: matched on slug or name, however it is spelled
+for (const slug of ['HUSK_POWER', 'AZURI', 'ASOLAR', 'BUYPOWER_GRID', 'BEE_BEE_JUMP', 'BeeBeeJump', '9SOLAR', 'ZOLA_ELECTRIC', 'A1_POWER', 'WAVELENGTH'])
+  assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug, name: '' }), 'solar', slug)
+assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug: 'BBJ', name: 'Bee Bee Jump' }), 'solar')
+for (const slug of ['BUYFIRE', 'ACCESS_POWER', 'EKEDC', 'STAR_METER'])
+  assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug, name: slug }), 'electricity', slug)
+assert.equal(getCatalogItemByVendorSlug('mtn_postpaid')?.kind, 'telco')
 // Solar mini-grid operators sell meter tokens and stay in electricity
 for (const slug of ['SABA_ENERGY', 'SOSSAI', 'PRIVIDA', 'PRIVDA_STEAMACO', 'SMARTER_GRID'])
   assert.equal(resolveBillerCategory('ELECTRIC_DISCOS', 'electricity', { slug, name: slug }), 'electricity', slug)

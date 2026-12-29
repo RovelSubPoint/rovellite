@@ -17,6 +17,7 @@ let order: { status: string }
 let updates: Record<string, any>[]
 let rpcCalls: { name: string, args: Record<string, any> }[]
 let failCompletedWrite: boolean
+let failRefund: boolean
 
 const supabase = {
   from: () => {
@@ -40,7 +41,11 @@ const supabase = {
     return query
   },
   rpc: async (name: string, args: Record<string, any>) => {
+    if (name === 'credit_order_cashback') // not a refund; see cashback.test.ts
+      return { data: { result: 'NONE', amount: 0 }, error: null }
     rpcCalls.push({ name, args })
+    if (failRefund)
+      return { data: null, error: { message: 'boom' } }
     return { data: { success: true }, error: null }
   },
 } as any
@@ -80,6 +85,7 @@ beforeEach(() => {
   updates = []
   rpcCalls = []
   failCompletedWrite = false
+  failRefund = false
   console.warn = () => {}
   console.error = () => {}
 })
@@ -102,17 +108,25 @@ describe('fulfillOrder (orchestrator)', () => {
     assert.equal(rpcCalls.length, 0)
   })
 
-  it('failed (06) → FAILED + REVIEW_REQUIRED with the vendor reason, never refunded (reversal policy)', async () => {
+  it('failed (06) → refunded once with the vendor reason (VENDOR_FAILED)', async () => {
     await fulfillOrder(supabase, PAYLOAD, { FAKE: adapterReturning({ status: 'FAILED', vendorTxId: null, token: null, raw: null, reason: 'Invalid number' }) })
-    assert.equal(rpcCalls.length, 0)
+    assert.equal(rpcCalls.length, 1)
+    assert.equal(rpcCalls[0]!.name, 'reverse_subscription_debit')
+    assert.equal(rpcCalls[0]!.args.p_amount, 100)
+    assert.equal(rpcCalls[0]!.args.p_error_message, '[VENDOR_FAILED] Invalid number')
+  })
+
+  it('failed (06) but the refund itself fails → FAILED + REVIEW_REQUIRED, so an admin can refund it', async () => {
+    failRefund = true
+    await fulfillOrder(supabase, PAYLOAD, { FAKE: adapterReturning({ status: 'FAILED', vendorTxId: null, token: null, raw: null, reason: 'Invalid number' }) })
     const held = updates.at(-1)!
     assert.equal(held.status, 'FAILED')
     assert.equal(held.financial_status, 'REVIEW_REQUIRED')
-    assert.match(held.error_message, /REVERSAL_POLICY_UNCONFIRMED.*Invalid number/)
+    assert.match(held.error_message, /REFUND_FAILED.*Invalid number/)
   })
 
-  it('review required (25 / 96 / unknown) → stays pending, REVIEW_REQUIRED, never refunded', async () => {
-    await fulfillOrder(supabase, PAYLOAD, { FAKE: adapterReturning({ status: 'REVIEW_REQUIRED', vendorTxId: null, token: null, raw: null, reason: 'code 96' }) })
+  it('review required (25 / unknown) → stays pending, REVIEW_REQUIRED, never refunded', async () => {
+    await fulfillOrder(supabase, PAYLOAD, { FAKE: adapterReturning({ status: 'REVIEW_REQUIRED', vendorTxId: null, token: null, raw: null, reason: 'code 25' }) })
     assert.equal(rpcCalls.length, 0)
     const held = updates.at(-1)!
     assert.equal(held.status, undefined)
@@ -209,11 +223,23 @@ describe('vendCoralPay', () => {
     assert.match(interactions[0]!.error!, /Outcome unknown/)
   })
 
-  it('96 on the vend, lookups time out → keeps polling 4 times, then REVIEW_REQUIRED (last CoralPay reply)', async () => {
+  it('96 on the vend, then a lookup 00 + CONFIRMED → SUCCESS (seen on the sandbox: refunding a 96 would pay twice)', async () => {
+    replies = [{ error: true, status: 'failed', message: 'Unable to acquire JDBC Connection', responseCode: '96' }, vendReply('00', 'CONFIRMED')]
+    assert.equal((await vendCoralPay(REQUEST, hooks)).status, 'SUCCESS')
+  })
+
+  it('payment refused outright (06, no vend data) → FAILED immediately with CoralPay\'s reason, no lookups', async () => {
+    replies = [{ error: true, status: 'failed', message: 'Invalid Package Amount!', responseCode: '06' }]
+    const r = await vendCoralPay(REQUEST, hooks)
+    assert.equal(r.status, 'FAILED')
+    assert.equal(r.reason, 'Invalid Package Amount!')
+    assert.equal(urls.length, 1)
+  })
+
+  it('96 on the vend, lookups time out → keeps polling 4 times, then PENDING (rechecked later)', async () => {
     replies = [vendReply('96', 'PENDING')]
     const r = await vendCoralPay(REQUEST, hooks)
-    assert.equal(r.status, 'REVIEW_REQUIRED')
-    assert.match(r.reason!, /Polling exhausted/)
+    assert.equal(r.status, 'PENDING')
     assert.equal(interactions.at(-1)!.attempt, 4)
   })
 

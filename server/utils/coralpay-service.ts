@@ -200,6 +200,40 @@ export async function getPackagesByBillerSlug(slug: string): Promise<CoralPayPac
   )
 }
 
+/** Short: a customer is waiting at checkout, and nothing has been charged yet. */
+const LIVE_PACKAGE_TIMEOUT_MS = 15_000
+
+/**
+ * One package as CoralPay sells it right now (package enquiry). Never cached:
+ * checkout uses it to confirm the price. Throws 404 when CoralPay no longer
+ * lists it, 502 when CoralPay gives no usable answer.
+ */
+export async function getLivePackage(
+  { packageId, packageSlug, vendorSlug }: { packageId: number | null, packageSlug: string | null, vendorSlug: string | null },
+): Promise<CoralPayPackage> {
+  // Our slugs are stored in lower case
+  const isOurs = (pkg: CoralPayPackage) => packageSlug ? pkg.slug?.toLowerCase() === packageSlug.toLowerCase() : pkg.id === packageId
+  const read = async <T>(path: string): Promise<T | null> => {
+    const response = await coralPayFetch<T>(path, { timeout: LIVE_PACKAGE_TIMEOUT_MS })
+    if (response.error === true && response.responseCode !== '25')
+      throw createError({ statusCode: 502, message: response.message || 'Failed to fetch package' })
+    return response.error === true ? null : response.responseData
+  }
+
+  if (packageId !== null) {
+    const pkg = await read<CoralPayPackage>(`/packages/${encodeURIComponent(packageId)}`)
+    if (pkg && isOurs(pkg))
+      return pkg
+  }
+  // No id stored, or the id now belongs to another package: find ours by slug
+  if (vendorSlug) {
+    const pkg = (await read<CoralPayPackage[]>(`/packages/biller/slug/${encodeURIComponent(vendorSlug)}`))?.find(isOurs)
+    if (pkg)
+      return pkg
+  }
+  throw createError({ statusCode: 404, message: 'CoralPay no longer lists this package' })
+}
+
 //  Customer Lookup
 
 /** Carries a vendor error response out of `getOrSet` so it is returned but never cached. */

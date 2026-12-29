@@ -38,6 +38,14 @@ export interface CheckoutPlan {
   billerCategory: string | null
   /** billers.slug — for telcos the network (MTN, AIRTEL, GLO, 9MOBILE) */
   billerSlug: string | null
+  // What checkout-vendor-check.ts needs to ask CoralPay about the plan
+  serviceProvider: string
+  productType: string | null
+  /** billers.skip_validation — the vendor needs no customer check for this biller */
+  skipValidation: boolean
+  vendorSlug: string | null
+  packageSlug: string | null
+  packageId: number | null
 }
 
 /**
@@ -108,7 +116,7 @@ export async function loadCheckoutPlans(
 
   const { data, error } = await supabase
     .from('subscription_plans')
-    .select('id, name, price, is_active, metadata, billers(category, slug)')
+    .select('id, name, slug, price, is_active, metadata, service_provider, product_type, billers(category, slug, vendor_slug, skip_validation)')
     .in('id', uniqueIds)
 
   if (error) {
@@ -135,14 +143,21 @@ export async function loadCheckoutPlans(
   const plans = new Map<string, CheckoutPlan>()
   for (const row of data ?? []) {
     const price = safePrice(row.price)
+    const metadata = (row.metadata ?? {}) as PlanMetadata
     plans.set(row.id, {
       id: row.id,
       name: row.name,
       price,
-      isVariableAmount: isVariableAmountPlan(price, (row.metadata ?? {}) as PlanMetadata),
+      isVariableAmount: isVariableAmountPlan(price, metadata),
       isActive: row.is_active,
       billerCategory: row.billers?.category ?? null,
       billerSlug: row.billers?.slug ?? null,
+      serviceProvider: row.service_provider,
+      productType: row.product_type ?? null,
+      skipValidation: row.billers?.skip_validation === true,
+      vendorSlug: row.billers?.vendor_slug || metadata.coralpay?.billerSlug || row.billers?.slug || null,
+      packageSlug: metadata.coralpay?.packageSlug || row.slug || null,
+      packageId: metadata.coralpay?.packageId ?? null,
     })
   }
 

@@ -6,9 +6,9 @@ import { describe, it } from 'node:test'
 
 const { decideReversal, REVERSIBLE_VENDOR_OUTCOMES } = await import('#server/utils/fulfillment/reversal-policy')
 
-describe('decideReversal (CoralPay doc v1.9.3 p.20, pending clarification of 06)', () => {
-  it('no vendor outcome is reversible yet', () => {
-    assert.deepEqual(REVERSIBLE_VENDOR_OUTCOMES, [])
+describe('decideReversal (CoralPay support, Dec 2026: 06 is failed and refundable)', () => {
+  it('FAILED is the only vendor outcome that may be refunded', () => {
+    assert.deepEqual(REVERSIBLE_VENDOR_OUTCOMES, ['FAILED'])
   })
 
   it('never dispatched → allowed (NOT_DISPATCHED)', () => {
@@ -19,22 +19,15 @@ describe('decideReversal (CoralPay doc v1.9.3 p.20, pending clarification of 06)
     assert.equal((decideReversal({ dispatched: true, outcome: 'SUCCESS' }) as any).code, 'VENDOR_CONFIRMED_DELIVERY')
   })
 
-  it('PENDING (09 / 68 / no reply) → denied, REFUND_NOT_SAFE', () => {
+  it('PENDING (09 / 68 / 96 / 05 / no reply) → denied, REFUND_NOT_SAFE', () => {
     assert.equal((decideReversal({ dispatched: true, outcome: 'PENDING' }) as any).code, 'REFUND_NOT_SAFE')
   })
 
-  it('FAILED (06) and REVIEW_REQUIRED (25 / 96 / unknown / conflicting) → denied, REVERSAL_POLICY_UNCONFIRMED', () => {
-    for (const outcome of ['FAILED', 'REVIEW_REQUIRED'] as const) {
-      const decision = decideReversal({ dispatched: true, outcome })
-      assert.equal(decision.allowed, false, outcome)
-      assert.equal((decision as any).code, 'REVERSAL_POLICY_UNCONFIRMED', outcome)
-    }
+  it('FAILED (06) → allowed, VENDOR_FAILED', () => {
+    assert.deepEqual(decideReversal({ dispatched: true, outcome: 'FAILED' }), { allowed: true, basis: 'VENDOR_FAILED' })
   })
 
-  it('once CoralPay clarifies 06: listing FAILED allows it (VENDOR_FAILED); review, pending and success stay denied', () => {
-    const clarified = ['FAILED'] as const
-    assert.deepEqual(decideReversal({ dispatched: true, outcome: 'FAILED' }, clarified), { allowed: true, basis: 'VENDOR_FAILED' })
-    for (const outcome of ['REVIEW_REQUIRED', 'PENDING', 'SUCCESS'] as const)
-      assert.equal(decideReversal({ dispatched: true, outcome }, clarified).allowed, false, outcome)
+  it('REVIEW_REQUIRED (25 / unknown / conflicting) → denied, REVERSAL_POLICY_UNCONFIRMED', () => {
+    assert.equal((decideReversal({ dispatched: true, outcome: 'REVIEW_REQUIRED' }) as any).code, 'REVERSAL_POLICY_UNCONFIRMED')
   })
 })

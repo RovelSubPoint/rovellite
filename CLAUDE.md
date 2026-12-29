@@ -7,7 +7,7 @@ betting, education, transport) out of a prepaid NGN wallet.
 Money flow in one line:
 **PalmPay virtual account → webhook credits wallet → wallet debited atomically at
 checkout → background task fulfills the order with CoralPay → refund only when
-`fulfillment/reversal-policy.ts` allows it (today: only if nothing reached the vendor).**
+`fulfillment/reversal-policy.ts` allows it (CoralPay reports it failed, `06`, or nothing reached the vendor).**
 
 ---
 ## What you are not allowed to do!
@@ -152,7 +152,7 @@ record the baseline as applied.
 
 **Tables:** `users` (was `profiles`), `wallets`, `virtual_accounts`, `bvn_verifications`,
 `transactions`, `billers`, `subscription_plans`, `carts`, `cart_items`, `orders`,
-`referrals`.
+`referrals`, `cashback_rules`.
 
 **Enums:** `order_status` (`PENDING_FULFILLMENT | COMPLETED | FAILED`),
 `order_financial_status` (`DEBITED | REFUNDED | REVIEW_REQUIRED`, column
@@ -170,7 +170,8 @@ record the baseline as applied.
 | `process_cart_checkout` | checkout (cart path) | debits once for N items, creates N orders |
 | `reverse_subscription_debit` | `rollbackOrder()`, only after `decideReversal()` allows | locks the order; refuses REFUNDED and anything but PENDING_FULFILLMENT or FAILED + REVIEW_REQUIRED; requires `p_amount` = order amount; credits, logs `refund_<orderId>` CREDIT txn, sets FAILED + REFUNDED |
 | `credit_wallet_with_transaction` | PalmPay webhook | credits wallet + writes transaction row |
-| `get_wallet_totals` | `GET /api/wallet` | read-only: `total_credited` (deposits, no refunds) and `total_spent` (debits minus refunds); both `null` if it fails |
+| `credit_order_cashback` | `applyVendResult()` after COMPLETED, daily reconcile job | locks the order; credits cashback once (`cashback_<orderId>` CREDIT txn) and records it in `orders.cashback_amount` |
+| `get_wallet_totals` | `GET /api/wallet` | read-only: `total_credited` (deposits only), `total_cashback` and `total_spent` (debits minus refunds); all `null` if it fails |
 
 Never reimplement a debit/credit in TypeScript — call the RPC.
 
@@ -237,8 +238,21 @@ Both paths:
 6. Return **202 Accepted** with the order id(s). Clients poll `GET /api/orders/:id`
    (`status` + `financialStatus`). A completed electricity order also carries
    `fulfillmentToken` and `meterDetails` (`units`, `unitsType`, `kct1`, `kct2`; null for other
-   services), read from `vendor_response` by `coralpay/meter-details.ts`. When present, the
+   services), read from `vendor_response` by `coralpay/meter-details.ts`, and any completed order
+   carries `customerMessage` (CoralPay's receipt text; may hold an exam PIN). When present, the
    customer enters `kct1`, then `kct2`, then the main token. Never return `vendor_response`.
+
+**Vendor check before charging — `utils/checkout-vendor-check.ts`.** `assertVendorAccepts()`
+runs in the wallet service after the pricing, recipient and duplicate rules and right
+before the RPC, for CoralPay plans, one call at a time. A replayed key skips it.
+
+- **Price:** an uncached package enquiry (`getLivePackage()`) must equal the amount.
+  Changed → 409, and the new price is saved on the plan so a refresh shows it. Not listed → 409.
+- **₦0 tickets:** a `transport` plan with no price whose biller skips validation is a ticket
+  with a missing fare, not "enter any amount" → 409.
+- **Customer:** `customerLookup()` unless `billers.skip_validation` (shares the 10-minute
+  cache with `/api/customer-enquiry`). Not found → 400.
+- CoralPay can't answer (timeout, `05`, `96`) → 503. Every refusal says "Nothing was charged".
 
 **Idempotency.** The client key is a UUID; the cart path derives a per-item key as
 `${idempotencyKey}-${index}-${productId}`. Pricing is validated before the RPC, so a
@@ -278,7 +292,7 @@ logic are split:
   (`applyVendResult`, refund, hold for review, vendor hooks), `reconcile.ts`
   (pending-order requery), `admin-refund.ts` (admin review list + refund request).
 - `server/utils/coralpay/response-classifier.ts` — what a CoralPay reply means
-  (SUCCESS / FAILURE_REVIEW_REQUIRED / PENDING / REVIEW_REQUIRED); never decides refunds.
+  (SUCCESS / FAILURE / PENDING / REVIEW_REQUIRED); never decides refunds.
 - `server/utils/coralpay/vend.ts` — CoralPay vend flow: dispatch, requery, outcome.
   Knows nothing about orders; reports every exchange through `VendHooks`.
 
@@ -293,18 +307,19 @@ fulfillOrder(supabase, payload)                       ← tasks/fulfill.ts
   │           │    └─ CoralPayOutcomeUnknownError (timeout / network / HTTP) → requery
   │           └─ classifyCoralPayResponse(response, paymentReference):
   │                00 + CONFIRMED + error false (+ same ref) → SUCCESS
-  │                06 + FAILED                              → FAILED
-  │                09/68 (+ PENDING/AWAITING_… or none)     → requery payment-lookup at 10s, 20s, 40s, 80s
-  │                25, 96, unknown, conflicting, 00 without
+  │                06 + FAILED, or 06 without vendStatus
+  │                as the answer to process-payment         → FAILED
+  │                09/68, 96, 05                            → PENDING: requery payment-lookup at 10s, 20s, 40s, 80s
+  │                25, unknown, conflicting, 00 without
   │                CONFIRMED, ref mismatch                  → also requeried (a lookup moves no money)
   │                requeries exhausted                      → REVIEW_REQUIRED if CoralPay's last reply
   │                                                           was one, else PENDING (transport errors = PENDING)
   │    SOCHITEL: throws "not yet implemented" (deliberate: never fake a completion)
   ├─ SUCCESS → COMPLETED + vendor_tx_id + fulfillment_token (a failed write is flagged, never refunded)
   ├─ PENDING → flagged for reconciliation
-  ├─ FAILED / REVIEW_REQUIRED → decideReversal() → today always denied → held for review:
-  │    FAILED → status FAILED + financial_status REVIEW_REQUIRED
-  │    REVIEW_REQUIRED → stays PENDING_FULFILLMENT + REVIEW_REQUIRED (reconciliation skips it)
+  ├─ FAILED → decideReversal() → rollbackOrder() → FAILED + REFUNDED
+  │    (refund RPC failed → FAILED + REVIEW_REQUIRED, refundable by an admin)
+  ├─ REVIEW_REQUIRED → stays PENDING_FULFILLMENT + REVIEW_REQUIRED (reconciliation skips it)
   └─ a throw before dispatch → decideReversal({ dispatched: false }) → rollbackOrder() → RPC
 ```
 
@@ -318,23 +333,26 @@ credentials) reach rollback. A new vendor adapter must keep this rule: throw onl
 before dispatch, otherwise return a `VendResult`.
 
 **Reversal policy — `fulfillment/reversal-policy.ts`, the single authority.**
-CoralPay VAS API v1.9.3 (p.20) says funds SHOULD NOT be reversed on **00, 68, 09,
-06, 25 and 96** — `06` (failed) is in that list. CoralPay has not yet clarified in
-writing whether `06` / `vendStatus: FAILED` is final and reversible, so until it
-does no vendor outcome authorizes a refund: `REVERSIBLE_VENDOR_OUTCOMES` is empty
-and `decideReversal()` allows only `NOT_DISPATCHED`. Fulfillment, reconciliation and
-the admin refund all call it — never decide from response codes elsewhere. When
-CoralPay confirms `06`, add `'FAILED'` to that list (and flip its test); FAILED +
-REVIEW_REQUIRED orders then become refundable through the admin endpoint, no migration.
+CoralPay support confirmed in writing (Dec 2026) that `06` is a failed transaction and
+should be refunded, so `REVERSIBLE_VENDOR_OUTCOMES` is `['FAILED']`. This replaces VAS
+API v1.9.3 p.20 for `06` only: **00, 09, 68, 25 and 96 are never refunded.** A sandbox
+`96` became `00 CONFIRMED` 15 seconds later, so refunding it would pay twice. For `25`
+CoralPay wants the payment reference before any refund. Fulfillment, reconciliation and
+the admin refund all call `decideReversal()` — never decide from response codes elsewhere.
 
 Every vendor interaction (payment reply, each lookup, or the transport error) is
-recorded in `orders.vendor_response` (`stage`, `attempt`, `responseCode`, `error`), so a
-pending order shows what CoralPay last said.
+recorded in `orders.vendor_response`: the last one at the top level (`stage`, `attempt`,
+`responseCode`, `error`; the success payload once COMPLETED) and all of them, oldest
+first, in its `replies` array (`fulfillment/vendor-replies.ts`, max 50, first always
+kept). Replies are only written while the order is PENDING_FULFILLMENT, so a late one
+can't overwrite a completed order's token.
 
 Classification reads `error`, `paymentReference`, the vend code
 (`responseData.statusCode`, else `responseCode`) and `vendStatus` together; `paid`
-and `narration` are ignored. Only `06` + `FAILED` is a vendor failure, and it is
-not a refund. `25`, `96`, unknown codes and disagreeing fields are REVIEW_REQUIRED.
+and `narration` are ignored. CoralPay refuses a payment outright with `06` and no
+`vendStatus`; that counts as failed only on process-payment, never on a lookup. `96` and
+`05` (also returned for valid credentials on parallel calls) say nothing about the vend:
+PENDING. `25`, unknown codes and disagreeing fields are REVIEW_REQUIRED.
 `00` without `CONFIRMED`, or a reply echoing a different `paymentReference`, is never
 a success. A timeout / network / HTTP error without a CoralPay body is no reply:
 PENDING, never evidence that CoralPay has no record.
@@ -342,15 +360,21 @@ PENDING, never evidence that CoralPay has no record.
 **Reconciliation** — `tasks/reconcile-vendor-orders.ts` →
 `fulfillment/reconcile.ts`: requeries (payment-lookup only, never a new vend)
 each `PENDING_FULFILLMENT` + `DEBITED` order that was dispatched (`vendor_request`
-set) and untouched for 15 min, oldest first, and applies the result through
+set) and untouched for 10 min (`RECHECK_INTERVAL_MINUTES`, CoralPay's advice), oldest first, and applies the result through
 `fulfillment/order-state.ts` (shared with `fulfill.ts` and the admin refund).
-Still unsettled → `updated_at` bumped. Orders held for review (`REVIEW_REQUIRED`)
-are not requeried again — they wait for an admin. Summary: `checked / completed /
+Each order is claimed first by bumping `updated_at`, so overlapping runs ask only once. Orders held for review (`REVIEW_REQUIRED`)
+are not requeried again — they wait for an admin. Summary: `checked / completed / refunded /
 failedForReview / review / stillPending / errors`. Runs
 daily at 02:30 (Vercel Hobby allows only daily crons) and on demand via
 `POST /api/admin/reconcile-orders`. Inspect one order with
 `GET /api/admin/coral-pay/payment-lookup?paymentReference=ref_{orderId}`.
 Both tasks use `utils/task-lock.ts` `runExclusive()` so runs never overlap.
+
+**Customer recheck** — `fulfillment/recheck.ts`. `GET /api/transaction` and
+`GET /api/orders/:id` start the same requery in the background for that user's own due
+orders (max 3, one customer at a time), so a stuck order settles when they open the app
+instead of waiting for the daily job. The response is not delayed; the next request shows
+the result.
 
 **Daily jobs on Vercel** — Nitro's `scheduledTasks` never fire there (no long-running
 server), so `vercel.json` crons call `GET /api/cron/sync-catalog` (02:00 UTC) and
@@ -363,15 +387,26 @@ only. Keep the two schedules in `vercel.json` and `nuxt.config.ts` the same.
 `GET /api/admin/orders/review` lists orders needing an admin: `PENDING_FULFILLMENT`
 older than 60 min (`STALE_PENDING_MIN_AGE_MINUTES`) plus every order held for review
 (`financial_status = REVIEW_REQUIRED`, including FAILED ones), with `paymentReference`,
-`status`, `financialStatus` and the last vendor answer (no vendor request payload — it
-holds contact details). `POST /api/admin/orders/:id/refund` `{ reason }` asks
+`status`, `financialStatus`, the last vendor answer, all `vendorReplies` and `escalate` (no
+vendor request payload — it holds contact details). `escalate` means send `paymentReference`
+to CoralPay: `NO_VENDOR_RECORD` (`25`) or `PENDING_OVER_24H`. `POST /api/admin/orders/:id/refund` `{ reason }` asks
 `decideReversal()`: never dispatched → refunded (`NOT_DISPATCHED`); FAILED + review →
-judged from the stored outcome; otherwise one final requery (never a vend) is recorded
-on the order first. Every denial is a 409 with a stable code and the vendor evidence:
+refunded (`VENDOR_FAILED`); otherwise one final requery (never a vend) is recorded
+on the order first, and `06` is refunded. Every denial is a 409 with a stable code and the vendor evidence:
 `VENDOR_CONFIRMED_DELIVERY` (order COMPLETED), `REFUND_NOT_SAFE` (still pending /
-requery failed), `REVERSAL_POLICY_UNCONFIRMED` (06 / 25 / 96 / unknown / conflicting).
+requery failed), `REVERSAL_POLICY_UNCONFIRMED` (25 / unknown / conflicting).
 No override flag exists. Admin uid, basis and reason go to `error_message` and the
 refund transaction (`refund_<orderId>`, UNIQUE) via `reverse_subscription_debit`.
+
+**Cashback** — `fulfillment/cashback.ts`, rates in the `cashback_rules` table (per
+`billers.slug` in lower case, optionally one plan; no rule = none). Paid only for COMPLETED +
+DEBITED orders: rate × order amount, rounded down to the kobo, capped. `orders.cashback_amount`:
+`null` not worked out yet, `0` none due, else the amount credited. A failure never affects the
+order; the daily reconcile job retries every `null`. Change a rate with a new migration. Ten listed
+providers missing from the sandbox (Husk Power, MTN Postpaid, …) have rates under likely slugs;
+`pnpm db:check` lists providers on sale without a rate, so run it after the first production sync. Plans
+return the offer as `cashback`, orders return `cashbackAmount`. "Trips Local" (`domestic_trips`)
+has no rule until its rate is confirmed. Frontend contract: `FRONTEND_GUIDE.md`.
 
 ---
 
@@ -469,7 +504,9 @@ and existing cart items and orders keep pointing at the same rows. A package wit
 
 Serving routes are DB-first (`/api/billers`, `/api/subscription-plans?biller=`), all
 going through `transformPlan()` in `utils/plan-helpers.ts`, which deliberately
-**omits `metadata`** so internal vendor config never reaches the client. Both only
+**omits `metadata`** so internal vendor config never reaches the client. `/api/billers` leaves
+out providers with nothing to buy, and transport tickets without a fare (`isUnpricedTicket()`)
+are not listed. Both only
 serve active rows (there is no public `is_active` parameter). `biller` must match
 `SAFE_SLUG_PATTERN` (slug or UUID) or the request is a 400; an unknown `category`
 returns `[]` and is never cached, so query values can't create unbounded cache keys.
@@ -506,7 +543,7 @@ longer exists. The two vendor transaction routes now live under `/api/admin/cora
 - `admin/orders/review` (GET, `?olderThanMinutes=&limit=`) and
   `admin/orders/:id/refund` (POST `{ reason }`) — see "Admin review and refund". 10/min, audit-logged.
 - `admin/reconcile-orders` — runs the reconcile task now; returns the summary
-  (checked / completed / failedForReview / review / stillPending / errors). 5/min, audit-logged.
+  (checked / completed / refunded / failedForReview / review / stillPending / errors). 5/min, audit-logged.
 - `utils/invite-code.ts` — `generateInviteCode(fullName)`, called by `auth/signup`.
 - `virtual-account/update` follows the ownership rule (looks up `virtual_accounts.user_id`, 403 unless owner/admin).
 - `utils/cart-service.ts` — cart persistence used by `cart/*`.

@@ -1,9 +1,11 @@
+import type { SupabaseClient } from '@supabase/supabase-js'
 import { defineEventHandler, getRouterParam } from 'h3'
 import { z } from 'zod'
 import { apiResponse } from '#server/utils/api-response'
 import { verifyAuthToken } from '#server/utils/auth-verifier'
-import { readMeterDetails } from '#server/utils/coralpay/meter-details'
+import { readCustomerMessage, readMeterDetails } from '#server/utils/coralpay/meter-details'
 import { handleUtilityError } from '#server/utils/error-handler'
+import { isRecheckDue, recheckInBackground } from '#server/utils/fulfillment/recheck'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 
 const orderIdSchema = z.uuid('Invalid order ID format')
@@ -24,7 +26,7 @@ export default defineEventHandler(async (event) => {
 
     const adminSupabase = createAdminSupabaseClient()
 
-    const { data: order, error: fetchError } = await adminSupabase
+    const { data: order, error: fetchError } = await (adminSupabase as SupabaseClient) // untyped until cashback_amount is in the generated types
       .from('orders')
       .select(`
         id,
@@ -37,6 +39,7 @@ export default defineEventHandler(async (event) => {
         financial_status,
         vendor_tx_id,
         fulfillment_token,
+        cashback_amount,
         vendor_response,
         error_message,
         created_at,
@@ -53,6 +56,9 @@ export default defineEventHandler(async (event) => {
     if (fetchError || !order) {
       return apiResponse.error('Order not found', 404)
     }
+
+    if (isRecheckDue(order))
+      recheckInBackground(event, adminSupabase, userId)
 
     const planDetails = (order.subscription_plans as any) || {}
 
@@ -71,6 +77,10 @@ export default defineEventHandler(async (event) => {
       fulfillmentToken: order.fulfillment_token,
       // Electricity only: units and key change tokens. Never return vendor_response itself
       meterDetails: order.status === 'COMPLETED' ? readMeterDetails(order.vendor_response) : null,
+      // The provider's own receipt text, for services without a token (e.g. an exam PIN)
+      customerMessage: order.status === 'COMPLETED' ? readCustomerMessage(order.vendor_response) : null,
+      // Naira credited to the wallet; 0 when this service earns none, null while not worked out
+      cashbackAmount: order.cashback_amount === null ? null : Number(order.cashback_amount),
       errorMessage: order.error_message,
       createdAt: order.created_at,
       updatedAt: order.updated_at,
