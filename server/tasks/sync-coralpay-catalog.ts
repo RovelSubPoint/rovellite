@@ -11,7 +11,7 @@ import {
 } from '#server/utils/catalog-taxonomy'
 import { getBillersByGroupId, getPackagesByBillerSlug } from '#server/utils/coralpay-service'
 import { preloadPackages } from '#server/utils/coralpay/preload-packages'
-import { invalidateCacheByPrefix } from '#server/utils/redis-cache'
+import { invalidateCacheByPrefix, invalidateCatalogCache } from '#server/utils/redis-cache'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
 import { runExclusive } from '#server/utils/task-lock'
 import { generateDeterministicUuid } from '#server/utils/uuid-utils'
@@ -398,8 +398,7 @@ async function runSync() {
   }
 
   // Invalidate Redis cache for billers and subscription-plans
-  await invalidateCacheByPrefix('billers')
-  await invalidateCacheByPrefix('subscription-plans')
+  await invalidateCatalogCache()
 
   const durationMs = Date.now() - startTime
   console.warn(

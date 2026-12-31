@@ -40,6 +40,7 @@ async function fetchBillers(
       .from('billers')
       .select('id, name, slug, category, skip_validation')
       .eq('is_active', true)
+      .neq('group_slug', 'SOCHITEL') // one row per country; see /api/gift-cards and /api/esims
       .order('name', { ascending: true })
 
     if (error) {

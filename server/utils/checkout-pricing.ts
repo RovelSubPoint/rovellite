@@ -1,7 +1,9 @@
 import type { PlanMetadata } from './plan-helpers'
+import type { SochitelPlan } from './sochitel/catalog'
 import type { createAdminSupabaseClient } from './supabase'
 import { createError } from 'h3'
 import { isVariableAmountPlan, safePrice } from './plan-helpers'
+import { sochitelPlanSchema } from './sochitel/catalog'
 
 // Checkout Pricing — single source of truth for what a plan costs at checkout.
 //
@@ -46,6 +48,8 @@ export interface CheckoutPlan {
   vendorSlug: string | null
   packageSlug: string | null
   packageId: number | null
+  /** What to buy from Sochitel, for gift cards and eSIMs */
+  sochitel?: SochitelPlan | null
 }
 
 /**
@@ -158,6 +162,7 @@ export async function loadCheckoutPlans(
       vendorSlug: row.billers?.vendor_slug || metadata.coralpay?.billerSlug || row.billers?.slug || null,
       packageSlug: metadata.coralpay?.packageSlug || row.slug || null,
       packageId: metadata.coralpay?.packageId ?? null,
+      sochitel: sochitelPlanSchema.safeParse(metadata.sochitel).data ?? null,
     })
   }
 

@@ -5,7 +5,7 @@ export interface CatalogItem {
   kind: 'telco' | 'isp'
 }
 
-export type ProductType = 'airtime' | 'data' | 'electricity' | 'solar' | 'paytv' | 'betting' | 'education' | 'transport'
+export type ProductType = 'airtime' | 'data' | 'electricity' | 'solar' | 'paytv' | 'betting' | 'education' | 'transport' | 'giftcard' | 'esim'
 
 export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
   'airtime',
@@ -16,6 +16,9 @@ export const VALID_PRODUCT_TYPES: readonly ProductType[] = [
   'betting',
   'education',
   'transport',
+  // Sochitel; the rest come from CoralPay
+  'giftcard',
+  'esim',
 ] as const
 
 /**
@@ -66,6 +69,9 @@ const SOLAR_VENDOR_SLUGS = new Set([
  */
 const CATEGORY_ALIASES: Record<string, ProductType> = {
   betting_and_lottery: 'betting',
+  gift_card: 'giftcard',
+  gift_cards: 'giftcard',
+  giftcards: 'giftcard',
 }
 
 /**

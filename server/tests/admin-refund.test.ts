@@ -41,6 +41,10 @@ const supabase = {
         filters.push(o => o[col] === val)
         return query
       },
+      is: (col: keyof Order) => {
+        filters.push(o => (o[col] ?? null) === null)
+        return query
+      },
       lt: (col: keyof Order, val: string) => {
         filters.push(o => String(o[col]) < val)
         return query
@@ -60,7 +64,7 @@ const supabase = {
         const hits = orders.filter(o => filters.every(f => f(o)))
         if (patch) {
           hits.forEach(o => Object.assign(o, patch))
-          return resolve({ error: null })
+          return resolve({ data: hits.map(o => ({ id: o.id })), error: null })
         }
         resolve({ data: hits.map(row), error: null })
       },
@@ -263,10 +267,10 @@ describe('adminRefundOrder (reversal policy: NOT_DISPATCHED or VENDOR_FAILED ref
     assert.match(rpcCalls[0]!.args.p_error_message, /Admin refund by admin-1 \[NOT_DISPATCHED\]: Never reached CoralPay/)
   })
 
-  it('refund RPC fails → 500, order left pending', async () => {
+  it('refund RPC fails → 500, order held so it can be refunded again', async () => {
     orders = [order('held', { vendor_request: null })]
     rpcFails = true
     await assert.rejects(adminRefundOrder(supabase, 'held', ADMIN, { CORALPAY: requeryReturning(result('PENDING')) }), { statusCode: 500 })
-    assert.equal(orders[0]!.status, 'PENDING_FULFILLMENT')
+    assert.equal(orders[0]!.status, 'FAILED')
   })
 })

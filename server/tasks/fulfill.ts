@@ -1,6 +1,6 @@
 import type { Supabase, VendorAdapter, VendResult } from '#server/utils/fulfillment/types'
 import { z } from 'zod'
-import { applyVendResult, orderVendHooks, rollbackOrder } from '#server/utils/fulfillment/order-state'
+import { applyVendResult, OrderNotClaimableError, orderVendHooks, rollbackOrder } from '#server/utils/fulfillment/order-state'
 import { VENDOR_ADAPTERS } from '#server/utils/fulfillment/providers'
 import { decideReversal } from '#server/utils/fulfillment/reversal-policy'
 
@@ -60,6 +60,11 @@ export async function fulfillOrder(
     result = await adapter.vend(supabase, validatedPayload, orderVendHooks(supabase, orderId))
   }
   catch (error) {
+    // Another run owns this order: its outcome is that run's to apply
+    if (error instanceof OrderNotClaimableError) {
+      console.warn(`[fulfillment] ${error.message}. Skipping.`)
+      return
+    }
     // Thrown before anything reached the vendor — the policy allows a refund
     const message = error instanceof Error ? error.message : String(error)
     console.error('[fulfillment] Vendor fulfillment failed before dispatch:', { orderId, error: message })

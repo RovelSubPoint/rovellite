@@ -1,5 +1,5 @@
 import type { CoralPayPackage } from '#shared/types/coralpay'
-// Asks CoralPay about a purchase before any money moves: is the price still
+// Asks the vendor about a purchase before any money moves: is the price still
 // right, and does the customer number exist? Runs after the pricing and
 // recipient rules and before the debit RPC. Every refusal here charges nothing.
 import type { CheckoutPlan } from './checkout-pricing'
@@ -7,8 +7,13 @@ import type { createAdminSupabaseClient } from './supabase'
 import { createError, isError } from 'h3'
 import { toKobo } from './checkout-pricing'
 import { customerLookup, getLivePackage } from './coralpay-service'
+import { describeError } from './error-handler'
 import { isUnpricedTicket } from './plan-helpers'
-import { invalidateCacheByPrefix } from './redis-cache'
+import { invalidateCatalogCache } from './redis-cache'
+import { getLiveCostUsd, nairaPrice } from './sochitel/catalog'
+import { getSochitelBalance } from './sochitel/client'
+import { nairaPricing } from './sochitel/exchange-rate'
+import { voucherKey } from './voucher-code'
 
 type Supabase = ReturnType<typeof createAdminSupabaseClient>
 
@@ -29,14 +34,14 @@ function unavailable(plan: CheckoutPlan): Error {
   return refuse(503, `We could not confirm "${plan.name}" with the provider right now. Please try again shortly.`)
 }
 
-/** Runs a CoralPay call; any failure to get an answer becomes a 503 the customer can retry. */
+/** Runs a vendor call; any failure to get an answer becomes a 503 the customer can retry. */
 async function ask<T>(plan: CheckoutPlan, step: string, call: () => Promise<T>): Promise<T> {
   try {
     return await call()
   }
   catch (error) {
     // Plan id only: the customer number is personal data
-    console.error(JSON.stringify({ event: 'checkout.vendor_check_failed', step, planId: plan.id, message: error instanceof Error ? error.message : String(error) }))
+    console.error(JSON.stringify({ event: 'checkout.vendor_check_failed', step, planId: plan.id, message: describeError(error) }))
     if (isError(error) && error.statusCode === 404)
       throw refuse(409, `"${plan.name}" is no longer available.`)
     throw unavailable(plan)
@@ -53,8 +58,14 @@ async function savePrice(supabase: Supabase, plan: CheckoutPlan, price: number):
     console.error(JSON.stringify({ event: 'checkout.price_update_failed', planId: plan.id, message: error.message }))
     return
   }
-  await invalidateCacheByPrefix('subscription-plans')
-  await invalidateCacheByPrefix('cart:validation')
+  await invalidateCatalogCache()
+}
+
+async function priceChanged(supabase: Supabase, plan: CheckoutPlan, amount: number, livePrice: number): Promise<Error> {
+  console.warn(JSON.stringify({ event: 'checkout.price_changed', planId: plan.id, charged: amount, livePrice }))
+  if (!plan.isVariableAmount)
+    await savePrice(supabase, plan, livePrice)
+  return refuse(409, `The price of "${plan.name}" is now ₦${livePrice.toLocaleString('en-NG')}. Refresh the page to see the new price and try again.`)
 }
 
 async function checkPrice(supabase: Supabase, plan: CheckoutPlan, livePackage: CoralPayPackage, amount: number): Promise<void> {
@@ -63,10 +74,7 @@ async function checkPrice(supabase: Supabase, plan: CheckoutPlan, livePackage: C
   if (livePrice > 0) {
     if (toKobo(livePrice) === toKobo(amount))
       return
-    console.warn(JSON.stringify({ event: 'checkout.price_changed', planId: plan.id, charged: amount, livePrice }))
-    if (!plan.isVariableAmount)
-      await savePrice(supabase, plan, livePrice)
-    throw refuse(409, `The price of "${plan.name}" is now ₦${livePrice.toLocaleString('en-NG')}. Refresh the page to see the new price and try again.`)
+    throw await priceChanged(supabase, plan, amount, livePrice)
   }
 
   // No price from CoralPay: right for airtime or a meter, wrong for a plan we list at a price
@@ -97,7 +105,49 @@ async function checkCustomer(plan: CheckoutPlan, target: string): Promise<void> 
 }
 
 /**
- * Confirms each line's live price and customer with CoralPay, or throws an H3
+ * Gift cards and eSIMs: still on sale, at the price we would work out right now, and our
+ * Sochitel balance covers everything in this checkout.
+ */
+async function checkSochitel(supabase: Supabase, lines: CheckoutLine[]): Promise<void> {
+  const { plan: firstPlan } = lines[0]!
+  const pricing = await ask(firstPlan, 'dollar rate', () => nairaPricing(supabase))
+  const costs = new Map<string, number>()
+  let totalUsd = 0
+
+  for (const { plan, amount } of lines) {
+    const { sochitel } = plan
+    if (!sochitel || !pricing) {
+      console.error(JSON.stringify({ event: 'checkout.sochitel_not_configured', planId: plan.id, missing: sochitel ? 'rate or margin' : 'plan metadata' }))
+      throw unavailable(plan)
+    }
+
+    let cost = costs.get(plan.id)
+    if (cost === undefined) {
+      const live = await ask(plan, 'sochitel price', async () => {
+        voucherKey() // no key, no way to store the code
+        return getLiveCostUsd(sochitel)
+      })
+      if (live === null)
+        throw refuse(409, `"${plan.name}" is no longer available.`)
+      cost = live
+      costs.set(plan.id, cost)
+    }
+
+    const livePrice = nairaPrice(cost, pricing)
+    if (toKobo(livePrice) !== toKobo(amount))
+      throw await priceChanged(supabase, plan, amount, livePrice)
+    totalUsd += cost
+  }
+
+  const { balance, currency } = await ask(firstPlan, 'balance', getSochitelBalance)
+  if (currency !== 'USD' || balance < totalUsd) {
+    console.error(JSON.stringify({ level: 'error', event: 'checkout.sochitel_balance_too_low', currency, balance, needed: totalUsd }))
+    throw unavailable(firstPlan)
+  }
+}
+
+/**
+ * Confirms each line's live price and customer with its vendor, or throws an H3
  * error. One call at a time: CoralPay rejects parallel requests.
  */
 export async function assertVendorAccepts(supabase: Supabase, lines: CheckoutLine[]): Promise<void> {
@@ -115,4 +165,8 @@ export async function assertVendorAccepts(supabase: Supabase, lines: CheckoutLin
     await checkPrice(supabase, plan, livePackage, amount)
     await checkCustomer(plan, target)
   }
+
+  const sochitelLines = lines.filter(({ plan }) => plan.serviceProvider === 'SOCHITEL')
+  if (sochitelLines.length > 0)
+    await checkSochitel(supabase, sochitelLines)
 }

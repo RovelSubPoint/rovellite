@@ -78,7 +78,7 @@ it('every job in vercel.json has a route, runs daily, and matches nuxt.config.ts
   const root = new URL('../../', import.meta.url)
   const { crons } = JSON.parse(readFileSync(new URL('vercel.json', root), 'utf8'))
   const nuxtConfig = readFileSync(new URL('nuxt.config.ts', root), 'utf8')
-  assert.equal(crons.length, 2)
+  assert.equal(crons.length, 3)
   for (const { path, schedule } of crons) {
     assert.ok(existsSync(new URL(`server${path}.get.ts`, root)), path)
     // Vercel Hobby rejects anything more frequent than daily

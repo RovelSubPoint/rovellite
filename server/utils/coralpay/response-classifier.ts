@@ -1,6 +1,7 @@
 // Classifies a CoralPay vend (process-payment) or vend enquiry (payment-lookup)
 // reply, per VAS API v1.9.3. Says what the reply means — never whether money
 // may be reversed: that is fulfillment/reversal-policy.ts alone.
+import type { VendStage } from '#server/utils/fulfillment/types'
 import type { CoralPayBaseResponse, CoralPayTransactionData } from '#shared/types/coralpay'
 
 /**
@@ -11,9 +12,6 @@ import type { CoralPayBaseResponse, CoralPayTransactionData } from '#shared/type
  * REVIEW_REQUIRED 25, an unknown code, or indicators that disagree
  */
 export type CoralPayClassification = 'SUCCESS' | 'FAILURE' | 'PENDING' | 'REVIEW_REQUIRED'
-
-/** Which call the reply answers: a bare 06 only means "vend refused" on process-payment. */
-export type CoralPayStage = 'process-payment' | 'payment-lookup'
 
 export interface ClassifiedResponse {
   classification: CoralPayClassification
@@ -45,7 +43,7 @@ export function extractVendToken(data: CoralPayTransactionData | null | undefine
 export function classifyCoralPayResponse(
   response: CoralPayBaseResponse<CoralPayTransactionData>,
   expectedPaymentReference?: string,
-  stage: CoralPayStage = 'payment-lookup',
+  stage: VendStage = 'payment-lookup',
 ): ClassifiedResponse {
   const data = response.responseData
   const code = data?.statusCode || response.responseCode || ''

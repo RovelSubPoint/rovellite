@@ -18,6 +18,7 @@ let updates: Record<string, any>[]
 let rpcCalls: { name: string, args: Record<string, any> }[]
 let failCompletedWrite: boolean
 let failRefund: boolean
+let claim: 'ok' | 'taken' | 'write failed' = 'ok'
 
 const supabase = {
   from: () => {
@@ -25,6 +26,7 @@ const supabase = {
     const query = {
       select: () => query,
       eq: () => query,
+      is: () => query,
       update: (p: Record<string, any>) => {
         patch = p
         return query
@@ -33,9 +35,11 @@ const supabase = {
       then: (resolve: (v: unknown) => void) => {
         if (patch?.status === 'COMPLETED' && failCompletedWrite)
           return resolve({ error: { message: 'write failed' } })
+        if (patch?.vendor_request && claim !== 'ok')
+          return resolve(claim === 'taken' ? { data: [], error: null } : { data: null, error: { message: 'write failed' } })
         if (patch)
           updates.push(patch)
-        resolve({ error: null })
+        resolve({ data: [{ id: 'order-1' }], error: null })
       },
     }
     return query
@@ -90,6 +94,46 @@ beforeEach(() => {
   console.error = () => {}
 })
 process.on('exit', () => Object.assign(console, silence))
+
+describe('claiming an order before it is sent', () => {
+  /** Sends only if the request could be saved, like the real adapters */
+  const sender = () => {
+    const adapter = {
+      sent: 0,
+      async vend(_: unknown, __: unknown, hooks: any): Promise<VendResult> {
+        await hooks.onRequest({ paymentReference: 'ref_order-1' })
+        adapter.sent++
+        return { status: 'SUCCESS', vendorTxId: 'v1', token: null, raw: null }
+      },
+      requery: async (): Promise<VendResult> => { throw new Error('not used') },
+    }
+    return adapter
+  }
+
+  it('an order another run already sent is not sent again and not refunded', async () => {
+    claim = 'taken'
+    const adapter = sender()
+    await fulfillOrder(supabase, PAYLOAD, { FAKE: adapter })
+    claim = 'ok'
+    assert.equal(adapter.sent, 0)
+    assert.equal(rpcCalls.length, 0)
+    assert.equal(updates.length, 0)
+  })
+
+  it('if the request cannot be saved, nothing is sent and the customer is refunded', async () => {
+    claim = 'write failed'
+    const adapter = sender()
+    await fulfillOrder(supabase, PAYLOAD, { FAKE: adapter })
+    claim = 'ok'
+    assert.equal(adapter.sent, 0)
+    assert.deepEqual(rpcCalls.map(c => c.name), ['reverse_subscription_debit'])
+  })
+
+  it('a delivered order is no longer held for review', async () => {
+    await fulfillOrder(supabase, PAYLOAD, { FAKE: sender() })
+    assert.equal(updates.find(u => u.status === 'COMPLETED')!.financial_status, 'DEBITED')
+  })
+})
 
 describe('fulfillOrder (orchestrator)', () => {
   it('success → COMPLETED with vendor tx id, token and payload; no refund', async () => {

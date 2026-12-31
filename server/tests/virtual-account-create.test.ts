@@ -35,23 +35,35 @@ g.fetch = async (url: string, init: { body: string }) => {
 // ── DB fake: one row per table; insert enforces virtual_accounts NOT NULL ──
 const NOT_NULL = ['user_id', 'provider', 'virtual_account_no', 'virtual_account_name', 'status', 'app_id', 'raw_response']
 let db: Record<string, Record<string, any> | null>
-let sameBvnUsers: { user_id: string }[]
-let otherAccounts: { user_id: string }[]
+let bvnInUse: boolean
+let claimHeld: boolean
 g.__testSupabase = {
+  // Mirrors claim_bvn_check (0014_duplicate_and_bvn_guards.sql); the SQL itself is not run here
+  rpc: async (_: string, args: Record<string, any>) => {
+    const row = db.bvn_verifications
+    const reply = (result: string) => ({ data: { result, status: row?.status ?? 'pending', attempts: row?.attempt_count ?? 0 }, error: null })
+    if (claimHeld)
+      return reply('IN_PROGRESS')
+    if (row?.status !== 'verified' && (row?.attempt_count ?? 0) >= args.p_max_attempts)
+      return reply('MAX_ATTEMPTS')
+    if (bvnInUse)
+      return reply('IN_USE')
+    claimHeld = true
+    if (row?.status !== 'verified')
+      db.bvn_verifications = { attempt_count: 0, ...row, status: 'pending', bvn_hash: args.p_bvn_hash }
+    return reply('OK')
+  },
   from: (table: string) => {
     const read = async () => ({ data: db[table] ?? null, error: null })
     const query = {
       select: () => query,
       eq: () => query,
-      neq: async () => ({ data: sameBvnUsers, error: null }),
-      in: () => query,
-      limit: async () => ({ data: otherAccounts, error: null }),
-      upsert: async (row: Record<string, any>) => {
-        db[table] = { ...db[table], ...row }
-        return { error: null }
-      },
       update: (row: Record<string, any>) => ({
         eq: async () => {
+          if ('claimed_until' in row) {
+            claimHeld = false
+            return { error: null }
+          }
           db[table] = { ...db[table], ...row }
           return { error: null }
         },
@@ -89,8 +101,8 @@ async function create(body: Record<string, unknown>) {
 
 beforeEach(() => {
   bvnPrecheck = true
-  sameBvnUsers = []
-  otherAccounts = []
+  bvnInUse = false
+  claimHeld = false
   palmpayRequests = []
   // The fields PalmPay documents for this endpoint: no appId
   palmpayReply = {
@@ -194,10 +206,16 @@ describe('POST /api/virtual-account/create with BVN_PRECHECK=off', () => {
   })
 
   it('a BVN linked to another user\'s account is refused without calling PalmPay', async () => {
-    sameBvnUsers = [{ user_id: 'user-2' }]
-    otherAccounts = [{ user_id: 'user-2' }]
+    bvnInUse = true
     assert.equal((await create({ userId: USER, bvn: BVN })).error, 'BVN_IN_USE')
     assert.equal(palmpayRequests.length, 0)
+  })
+
+  it('two requests at once open one account', async () => {
+    const replies = await Promise.all([create({ userId: USER, bvn: BVN }), create({ userId: USER, bvn: BVN })])
+    assert.deepEqual(replies.map(r => r.error ?? 'created').sort(), ['BVN_CHECK_IN_PROGRESS', 'created'])
+    assert.equal(palmpayRequests.length, 1)
+    assert.equal(claimHeld, false, 'released afterwards')
   })
 
   it('a user who did verify must still use that BVN', async () => {

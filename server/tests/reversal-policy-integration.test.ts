@@ -146,6 +146,10 @@ const supabase = {
         filters.push(o => o[col] === val)
         return query
       },
+      is: (col: keyof Order) => {
+        filters.push(o => (o[col] ?? null) === null)
+        return query
+      },
       not: (col: keyof Order) => {
         filters.push(o => o[col] !== null)
         return query

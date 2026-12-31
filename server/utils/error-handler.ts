@@ -8,6 +8,12 @@ function toErrorCode(issue: { code?: string }) {
   return (issue.code ?? 'custom').toUpperCase()
 }
 
+/** An error as one line for logs, with its cause (e.g. "fetch failed", timeout), which the wrapper alone hides. */
+export function describeError(error: unknown): string {
+  const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : ''
+  return `${error instanceof Error ? error.message : String(error)}${cause}`
+}
+
 // error handler
 export function handleUtilityError(
   error: unknown,

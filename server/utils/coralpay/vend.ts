@@ -2,10 +2,11 @@
 // requeries until the vend settles. Knows CoralPay, not orders: results come
 // back as a VendResult and every exchange is reported through hooks.
 import type { Json } from '~~/types/supabase-schema'
-import type { VendHooks, VendResult } from '#server/utils/fulfillment/types'
+import type { VendHooks, VendResult, VendStage } from '#server/utils/fulfillment/types'
 import type { CoralPayBaseResponse, CoralPayProcessPaymentPayload, CoralPayTransactionData } from '#shared/types/coralpay'
-import type { CoralPayStage } from './response-classifier'
 import { CoralPayOutcomeUnknownError, paymentLookup, processPayment } from '#server/utils/coralpay-service'
+import { describeError } from '#server/utils/error-handler'
+import { isSettled, pendingResult } from '#server/utils/fulfillment/vend-result'
 import { classifyCoralPayResponse } from './response-classifier'
 
 /** Delays in milliseconds between payment-lookup requeries (doc: requery 09/68 at intervals) */
@@ -18,14 +19,8 @@ function pickVendorFields(response: CoralPayBaseResponse<CoralPayTransactionData
   return { responseCode: response.responseCode, message: response.message, responseData: response.responseData }
 }
 
-/** The error message plus its cause (e.g. "fetch failed", timeout) — the wrapper alone hides it. */
-function describeError(error: unknown): string {
-  const cause = error instanceof Error && error.cause instanceof Error ? `: ${error.cause.message}` : ''
-  return `${error instanceof Error ? error.message : String(error)}${cause}`
-}
-
 /** A CoralPay reply as a VendResult. Whether FAILED is refundable is not decided here. */
-function toVendResult(response: CoralPayBaseResponse<CoralPayTransactionData>, paymentReference: string, stage: CoralPayStage): VendResult {
+function toVendResult(response: CoralPayBaseResponse<CoralPayTransactionData>, paymentReference: string, stage: VendStage): VendResult {
   const { classification, transactionId, token, reason } = classifyCoralPayResponse(response, paymentReference, stage)
   switch (classification) {
     case 'SUCCESS':
@@ -39,14 +34,6 @@ function toVendResult(response: CoralPayBaseResponse<CoralPayTransactionData>, p
   }
 }
 
-function isSettled(result: VendResult): boolean {
-  return result.status === 'SUCCESS' || result.status === 'FAILED'
-}
-
-function pending(reason: string): VendResult {
-  return { status: 'PENDING', vendorTxId: null, token: null, raw: null, reason }
-}
-
 /** One lookup; `replied` is false when CoralPay never answered (transport error). */
 async function lookupOnce(paymentReference: string, hooks: VendHooks, attempt?: number): Promise<{ result: VendResult, replied: boolean }> {
   try {
@@ -58,7 +45,7 @@ async function lookupOnce(paymentReference: string, hooks: VendHooks, attempt?: 
     await hooks.onVendorResponse({ stage: 'payment-lookup', attempt, error: describeError(error) })
     console.warn(`[coralpay/vend] Lookup${attempt ? ` attempt ${attempt}` : ''} for ${paymentReference} failed transiently:`, error instanceof Error ? error.message : error)
     // No reply is never evidence that CoralPay has no record of the vend
-    return { result: pending('Lookup failed transiently'), replied: false }
+    return { result: pendingResult('Lookup failed transiently'), replied: false }
   }
 }
 
@@ -87,7 +74,7 @@ async function pollUntilSettled(paymentReference: string, hooks: VendHooks, last
 
   return lastReply?.status === 'REVIEW_REQUIRED'
     ? { ...lastReply, reason: `Polling exhausted: ${lastReply.reason}` }
-    : pending('Polling exhausted')
+    : pendingResult('Polling exhausted')
 }
 
 /**

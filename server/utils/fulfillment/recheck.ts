@@ -3,6 +3,7 @@
 import type { H3Event } from 'h3'
 import type { ReconcileSummary } from './reconcile'
 import type { Supabase, VendorAdapter } from './types'
+import { runInBackground } from '#server/utils/run-in-background'
 import { runExclusive } from '#server/utils/task-lock'
 import { VENDOR_ADAPTERS } from './providers'
 import { RECHECK_INTERVAL_MINUTES, reconcilePendingOrders } from './reconcile'
@@ -46,7 +47,5 @@ export function isRecheckDue(order: { status: string, financial_status: string, 
 
 /** Starts the recheck without delaying the response; the next request shows the result. */
 export function recheckInBackground(event: H3Event, supabase: Supabase, userId: string): void {
-  const recheck = recheckCustomerOrders(supabase, userId)
-  if (typeof event.waitUntil === 'function')
-    event.waitUntil(recheck)
+  runInBackground(event, 'order_recheck', recheckCustomerOrders(supabase, userId))
 }

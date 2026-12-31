@@ -6,8 +6,8 @@ import type { Json } from '~~/types/supabase-schema'
 import type { RefundBasis, ReversalDeniedCode } from './reversal-policy'
 import type { Supabase, VendorAdapter } from './types'
 import { createError } from 'h3'
-import { applyVendResult, orderVendHooks, rollbackOrder } from './order-state'
-import { coralPayReference, VENDOR_ADAPTERS } from './providers'
+import { applyVendResult, closeUnsentOrder, orderVendHooks, rollbackOrder } from './order-state'
+import { VENDOR_ADAPTERS, vendorReference } from './providers'
 import { decideReversal } from './reversal-policy'
 import { readVendorReplies } from './vendor-replies'
 
@@ -52,8 +52,8 @@ function summarizeVendorResponse(json: Json | null): VendorResponseSummary | nul
 }
 
 /**
- * Why an admin should send this order's paymentReference to CoralPay:
- * NO_VENDOR_RECORD (25; they check it before any refund) or PENDING_OVER_24H.
+ * Why an admin should send this order's paymentReference to the vendor:
+ * NO_VENDOR_RECORD (CoralPay 25, Sochitel error 18; they check it before any refund) or PENDING_OVER_24H.
  */
 export type EscalationReason = 'NO_VENDOR_RECORD' | 'PENDING_OVER_24H'
 
@@ -61,7 +61,8 @@ function escalationReason(order: { status: string, created_at: string, vendor_re
   if (order.status !== 'PENDING_FULFILLMENT' || order.vendor_request === null)
     return null
   // A later timeout doesn't change what CoralPay last answered
-  if (replies.findLast(reply => reply.responseCode !== null)?.responseCode === '25')
+  const lastCode = replies.findLast(reply => reply.responseCode !== null)?.responseCode
+  if (lastCode === '25' || lastCode === 'E18') // CoralPay, Sochitel
     return 'NO_VENDOR_RECORD'
   return Date.parse(order.created_at) < Date.parse(cutoffIso(ESCALATE_AFTER_MINUTES)) ? 'PENDING_OVER_24H' : null
 }
@@ -89,7 +90,7 @@ export interface ReviewOrder {
   lastVendorResponse: VendorResponseSummary | null
   /** Every saved vendor answer, oldest first */
   vendorReplies: VendorResponseSummary[]
-  /** Set when paymentReference should be sent to CoralPay */
+  /** Set when paymentReference should be sent to the vendor */
   escalate: EscalationReason | null
 }
 
@@ -136,7 +137,7 @@ export async function listReviewOrders(
         targetIdentifier: order.target_identifier,
         planName: order.subscription_plans?.name ?? null,
         serviceProvider: order.subscription_plans?.service_provider ?? null,
-        paymentReference: order.subscription_plans?.service_provider === 'CORALPAY' ? coralPayReference(order.id) : null,
+        paymentReference: vendorReference(order.subscription_plans?.service_provider, order.id),
         status: order.status,
         financialStatus: order.financial_status,
         createdAt: order.created_at,
@@ -216,7 +217,7 @@ export async function adminRefundOrder(
   const refund = async (basis: RefundBasis): Promise<AdminRefundResult> => {
     const refunded = await rollbackOrder(supabase, order.id, order.user_id, amount, `Admin refund by ${adminUid} [${basis}]: ${reason}`)
     if (!refunded) {
-      throw createError({ statusCode: 500, message: 'Refund failed; the order was left unchanged. Check the server logs.' })
+      throw createError({ statusCode: 500, message: 'Refund failed and no money moved; the order can be refunded again. Check the server logs.' })
     }
     return { outcome: 'REFUNDED', orderId: order.id, amount, basis }
   }
@@ -225,8 +226,11 @@ export async function adminRefundOrder(
 
   if (order.vendor_request === null) {
     const decision = decideReversal({ dispatched: false })
-    if (decision.allowed)
+    if (decision.allowed) {
+      if (!heldFailure && !await closeUnsentOrder(supabase, order.id))
+        throw createError({ statusCode: 409, message: 'The order was sent or settled just now; load it again' })
       return refund(decision.basis)
+    }
   }
 
   if (heldFailure) {

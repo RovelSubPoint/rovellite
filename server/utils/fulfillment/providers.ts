@@ -1,7 +1,10 @@
 // Vendor adapters: bridge product data (plan, user) to each vendor's vend flow.
 // Add a provider by implementing VendorAdapter and registering it below.
-import type { VendorAdapter } from './types'
+import type { Supabase, VendorAdapter } from './types'
 import { requeryCoralPay, vendCoralPay } from '#server/utils/coralpay/vend'
+import { sochitelPlanSchema } from '#server/utils/sochitel/catalog'
+import { requerySochitel, sochitelReference, vendSochitel } from '#server/utils/sochitel/vend'
+import { normalizeNgMobile } from '#shared/validations/phone'
 
 /** The paymentReference an order is vended and requeried under. */
 export function coralPayReference(orderId: string): string {
@@ -14,23 +17,24 @@ interface CoralPayPlanMetadata {
   packageSlug?: string
 }
 
+async function loadPlanMetadata(supabase: Supabase, planId: string): Promise<unknown> {
+  const { data, error } = await supabase
+    .from('subscription_plans')
+    .select('metadata')
+    .eq('id', planId)
+    .single()
+  if (error || !data)
+    throw new Error(error?.message || 'Subscription plan metadata not found')
+  return data.metadata
+}
+
 /** Reads the plan's CoralPay package and the buyer's contact details, then vends. */
 export const coralPayAdapter: VendorAdapter = {
   async vend(supabase, order, hooks) {
     const { orderId, userId, planId, targetIdentifier, amount } = order
 
-    const { data: plan, error: planError } = await supabase
-      .from('subscription_plans')
-      .select('metadata')
-      .eq('id', planId)
-      .single()
-
-    if (planError || !plan) {
-      throw new Error(planError?.message || 'Subscription plan metadata not found')
-    }
-
     // The doc accepts packageSlug or packageId; the slug is what has always been sent
-    const metadata = (plan.metadata || {}) as CoralPayPlanMetadata
+    const metadata = (await loadPlanMetadata(supabase, planId) || {}) as CoralPayPlanMetadata
     const packageSlug = metadata?.coralpay?.packageSlug || metadata?.packageSlug
     const packageId = packageSlug ? undefined : metadata?.coralpay?.packageId
     if (!packageSlug && packageId === undefined) {
@@ -68,14 +72,36 @@ export const coralPayAdapter: VendorAdapter = {
   },
 }
 
-/** Not yet implemented — throws (before dispatch) so nothing is ever faked as completed. */
+/** Buys the plan's gift card or eSIM at its face value, in the product's own currency. */
 export const sochitelAdapter: VendorAdapter = {
-  async vend() {
-    throw new Error('SOCHITEL fulfillment is not yet implemented')
+  async vend(supabase, order, hooks) {
+    const metadata = await loadPlanMetadata(supabase, order.planId) as { sochitel?: unknown } | null
+    const plan = sochitelPlanSchema.safeParse(metadata?.sochitel)
+    if (!plan.success)
+      throw new Error(`Plan ${order.planId} is missing its Sochitel product`)
+    const phone = normalizeNgMobile(order.targetIdentifier)
+    if (!phone)
+      throw new Error('The order has no valid Nigerian mobile number')
+
+    return vendSochitel(order.orderId, {
+      operator: plan.data.operatorId,
+      product: plan.data.productId,
+      recipient: `234${phone.slice(1)}`,
+      amount: String(plan.data.faceValue),
+      currency: plan.data.currency,
+    }, hooks)
   },
-  async requery() {
-    throw new Error('SOCHITEL requery is not yet implemented')
+
+  requery(order, hooks) {
+    return requerySochitel(order.orderId, hooks)
   },
+}
+
+/** The reference to quote to the vendor about an order; null for an unknown provider. */
+export function vendorReference(provider: string | null | undefined, orderId: string): string | null {
+  if (provider === 'CORALPAY')
+    return coralPayReference(orderId)
+  return provider === 'SOCHITEL' ? sochitelReference(orderId) : null
 }
 
 /** Keyed by orders/plans `service_provider`. */

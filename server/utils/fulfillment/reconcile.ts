@@ -1,8 +1,10 @@
 // Settles orders left PENDING_FULFILLMENT after the in-request polling ran out
 // (doc: requery 09/68 "at intervals"). Requery only — a vend is never re-sent.
 import type { Supabase, VendorAdapter } from './types'
-import { applyVendResult, orderVendHooks } from './order-state'
+import { describeError } from '#server/utils/error-handler'
+import { applyVendResult, closeUnsentOrder, orderVendHooks, rollbackOrder } from './order-state'
 import { VENDOR_ADAPTERS } from './providers'
+import { decideReversal } from './reversal-policy'
 
 /**
  * CoralPay advises requerying every 10 minutes. Also longer than the in-request
@@ -21,7 +23,7 @@ export interface ReconcileOptions {
 export interface ReconcileSummary {
   checked: number
   completed: number
-  /** Vendor reported failure (06): order FAILED, customer refunded */
+  /** Vendor reported failure (06), or the order was never sent: customer refunded */
   refunded: number
   /** Vendor reported failure but the refund did not go through: held for an admin */
   failedForReview: number
@@ -36,9 +38,9 @@ export interface ReconcileSummary {
  * applies the result through applyVendResult (refunds only if reversal-policy
  * allows): SUCCESS → COMPLETED; FAILED → refunded; REVIEW_REQUIRED → held for
  * review; PENDING → checked again next time. Each order is claimed first by
- * bumping updated_at, so overlapping runs never ask about the same order. Skipped: orders never
- * dispatched (no vendor_request, e.g. held for an amount mismatch) and orders
- * already held for review (financial_status REVIEW_REQUIRED) — those are an admin decision.
+ * bumping updated_at, so overlapping runs never ask about the same order. Orders charged but
+ * never sent are refunded first (refundUnsentOrders). Skipped: orders held for an amount
+ * mismatch or for review (financial_status REVIEW_REQUIRED) — those are an admin decision.
  */
 export async function reconcilePendingOrders(
   supabase: Supabase,
@@ -105,5 +107,48 @@ export async function reconcilePendingOrders(
     }
   }
 
+  await refundUnsentOrders(supabase, { cutoff, limit, userId }, summary)
   return summary
+}
+
+/**
+ * Refunds orders whose server stopped between the debit and the vendor request. Not sent
+ * late: the customer may have bought elsewhere by now. An order held for an amount mismatch
+ * has an error_message, so it is left for an admin.
+ */
+async function refundUnsentOrders(supabase: Supabase, { cutoff, limit, userId }: { cutoff: string, limit: number, userId?: string }, summary: ReconcileSummary): Promise<void> {
+  const decision = decideReversal({ dispatched: false })
+  if (!decision.allowed)
+    return
+
+  let query = supabase
+    .from('orders')
+    .select('id, user_id, amount')
+    .eq('status', 'PENDING_FULFILLMENT')
+    .eq('financial_status', 'DEBITED')
+    .is('vendor_request', null)
+    .is('error_message', null)
+    .lt('updated_at', cutoff)
+  if (userId)
+    query = query.eq('user_id', userId)
+  const { data: orders, error } = await query
+    .order('updated_at', { ascending: true })
+    .limit(limit)
+  if (error) {
+    summary.errors.push(`Failed to load unsent orders: ${error.message}`)
+    return
+  }
+
+  for (const order of orders ?? []) {
+    try {
+      if (!await closeUnsentOrder(supabase, order.id))
+        continue // it was just sent, or another run closed it
+      summary.checked++
+      const refunded = await rollbackOrder(supabase, order.id, order.user_id, Number(order.amount), `[${decision.basis}] Never sent to the vendor`)
+      summary[refunded ? 'refunded' : 'failedForReview']++
+    }
+    catch (closeError) {
+      summary.errors.push(describeError(closeError))
+    }
+  }
 }

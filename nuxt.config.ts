@@ -79,6 +79,14 @@ export default defineNuxtConfig({
     CORALPAY_ENV: process.env.CORALPAY_ENV,
     CORALPAY_BASE_URL: process.env.CORALPAY_BASE_URL,
     CORALPAY_SANDBOX_BASE_URL: process.env.CORALPAY_SANDBOX_BASE_URL,
+    // Gift cards and eSIMs. Not sold until these are set (the rate is an optional override); no staging fallback, so production can't sell test codes
+    sochitelBaseUrl: process.env.SOCHITEL_BASE_URL ?? '',
+    sochitelUserId: process.env.SOCHITEL_USER_ID ?? '',
+    sochitelPrivateKeyBase64: process.env.SOCHITEL_PRIVATE_KEY_BASE64 ?? '',
+    sochitelUsdNgnRate: process.env.SOCHITEL_USD_NGN_RATE ?? '',
+    sochitelMarginPercent: process.env.SOCHITEL_MARGIN_PERCENT ?? '',
+    // 32 random bytes in base64. Changing it makes saved card codes unreadable
+    voucherEncryptionKey: process.env.VOUCHER_ENCRYPTION_KEY ?? '',
     SECRET_KEY: process.env.PAYSTACK_SECRET_KEY,
     // PALMPAY_BACKEND_PUBLIC_KEY: process.env.PALMPAY_BACKEND_PUBLIC_KEY,
     palmpayAppId: process.env.PALMPAY_APP_ID ?? '',
@@ -143,6 +151,7 @@ export default defineNuxtConfig({
     scheduledTasks: {
       // Run CoralPay catalog sync nightly at 2:00 AM
       '0 2 * * *': ['sync-coralpay-catalog'],
+      '15 2 * * *': ['sync-sochitel-catalog'],
       // Settle vendor orders left pending. Daily because Vercel Hobby rejects
       // crons more frequent than once a day; on a paid plan or a long-running
       // host use e.g. '*/15 * * * *'. Admins can run it any time via
@@ -219,6 +228,7 @@ export default defineNuxtConfig({
       { path: '/api/admin/coral-pay/payment-lookup', max: 20, duration: 60, ban: 300 },
       { path: '/api/admin/virtual-account/query-one', max: 20, duration: 60, ban: 300 },
       { path: '/api/admin/reconcile-orders', max: 5, duration: 60, ban: 300 },
+      { path: '/api/admin/sync-sochitel', max: 5, duration: 60, ban: 300 },
       { path: '/api/admin/orders/*', pattern: true, max: 10, duration: 60, ban: 300 },
     ],
   },
