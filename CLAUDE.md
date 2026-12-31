@@ -21,7 +21,7 @@ checkout → background task fulfills the order with CoralPay → refund only wh
 | `server/utils/` | Service layer. All DB, vendor and crypto logic lives here |
 | `server/middleware/` | Global middleware, runs alphabetically: `01.auth-refresh` → `02.csrf` → `admin-guard` |
 | `server/plugins/` | `firebase-admin.ts` — initializes the Admin SDK once at Nitro boot |
-| `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `reconcile-vendor-orders.ts`, `sync-coralpay-catalog.ts` |
+| `server/tasks/` | Nitro tasks: `fulfill.ts` (order fulfillment), `reconcile-vendor-orders.ts`, `sync-coralpay-catalog.ts`, `sync-sochitel-catalog.ts` |
 | `server/database/` | `schema.ts` (Drizzle, source of truth), `migrations/` (generated + custom SQL), `legacy/` (applied history) |
 | `shared/` | Zod schemas + types imported by **both** client and server |
 | `types/supabase-schema.ts` | Generated DB types (`pnpm db:types`). Never hand-edit |
@@ -40,8 +40,7 @@ talks to Supabase with the service-role key.
 **Two accepted credentials, checked in this order by every protected route:**
 
 ```ts
-const userId = event.context.user?.uid // 1. session cookie
-  || (await verifyAuthToken(event)).decodedToken.uid // 2. Bearer ID token
+const userId = await requireUserId(event) // auth-verifier.ts: session cookie, else Bearer token; throws 401
 ```
 
 1. **Session cookie** — `__session`, httpOnly, `sameSite: lax`, 14-day sliding window.
@@ -152,7 +151,7 @@ record the baseline as applied.
 
 **Tables:** `users` (was `profiles`), `wallets`, `virtual_accounts`, `bvn_verifications`,
 `transactions`, `billers`, `subscription_plans`, `carts`, `cart_items`, `orders`,
-`referrals`, `cashback_rules`.
+`referrals`, `cashback_rules`, `usd_ngn_rates`.
 
 **Enums:** `order_status` (`PENDING_FULFILLMENT | COMPLETED | FAILED`),
 `order_financial_status` (`DEBITED | REFUNDED | REVIEW_REQUIRED`, column
@@ -171,6 +170,7 @@ record the baseline as applied.
 | `reverse_subscription_debit` | `rollbackOrder()`, only after `decideReversal()` allows | locks the order; refuses REFUNDED and anything but PENDING_FULFILLMENT or FAILED + REVIEW_REQUIRED; requires `p_amount` = order amount; credits, logs `refund_<orderId>` CREDIT txn, sets FAILED + REFUNDED |
 | `credit_wallet_with_transaction` | PalmPay webhook | credits wallet + writes transaction row |
 | `credit_order_cashback` | `applyVendResult()` after COMPLETED, daily reconcile job | locks the order; credits cashback once (`cashback_<orderId>` CREDIT txn) and records it in `orders.cashback_amount` |
+| `claim_bvn_check` | `withBvnClaim()` | reserves a BVN check for 2 minutes (`bvn_verifications.claimed_until`); moves no money |
 | `get_wallet_totals` | `GET /api/wallet` | read-only: `total_credited` (deposits only), `total_cashback` and `total_spent` (debits minus refunds); all `null` if it fails |
 
 Never reimplement a debit/credit in TypeScript — call the RPC.
@@ -240,7 +240,7 @@ Both paths:
    `fulfillmentToken` and `meterDetails` (`units`, `unitsType`, `kct1`, `kct2`; null for other
    services), read from `vendor_response` by `coralpay/meter-details.ts`, and any completed order
    carries `customerMessage` (CoralPay's receipt text; may hold an exam PIN). When present, the
-   customer enters `kct1`, then `kct2`, then the main token. Never return `vendor_response`.
+   customer enters `kct1`, then `kct2`, then the main token. Never return `vendor_response` or `error_message`: buyers get `customerOrderMessage()`.
 
 **Vendor check before charging — `utils/checkout-vendor-check.ts`.** `assertVendorAccepts()`
 runs in the wallet service after the pricing, recipient and duplicate rules and right
@@ -265,9 +265,9 @@ rewrites an existing order's amount.
 order from the last 10 minutes (`DUPLICATE_PENDING_WINDOW_MINUTES`) is still
 `PENDING_FULFILLMENT` is a **409 `DUPLICATE_PENDING_ORDER`** — a fresh-key retry
 during an unknown vendor outcome could otherwise pay twice. The client sends
-`confirmDuplicate: true` for a deliberate repeat purchase. The check runs in the API
-before the RPC (not under the wallet lock), so two simultaneous fresh-key requests
-can still both pass.
+`confirmDuplicate: true` for a deliberate repeat purchase. The API checks first for
+a quick answer; the debit RPCs repeat it under the wallet lock (`p_duplicate_window_minutes`), so two
+simultaneous requests can't both pass. Carts have the same guard; lines of one cart don't block each other.
 
 **Pricing lookup failures.** A failed plan-pricing query is logged
 (`checkout.plan_pricing_query_failed`) with the original error. Network, timeout and
@@ -314,7 +314,7 @@ fulfillOrder(supabase, payload)                       ← tasks/fulfill.ts
   │                CONFIRMED, ref mismatch                  → also requeried (a lookup moves no money)
   │                requeries exhausted                      → REVIEW_REQUIRED if CoralPay's last reply
   │                                                           was one, else PENDING (transport errors = PENDING)
-  │    SOCHITEL: throws "not yet implemented" (deliberate: never fake a completion)
+  │    SOCHITEL: gift cards and eSIMs, same contract (see "Gift cards and eSIMs" below)
   ├─ SUCCESS → COMPLETED + vendor_tx_id + fulfillment_token (a failed write is flagged, never refunded)
   ├─ PENDING → flagged for reconciliation
   ├─ FAILED → decideReversal() → rollbackOrder() → FAILED + REFUNDED
@@ -340,6 +340,10 @@ API v1.9.3 p.20 for `06` only: **00, 09, 68, 25 and 96 are never refunded.** A s
 CoralPay wants the payment reference before any refund. Fulfillment, reconciliation and
 the admin refund all call `decideReversal()` — never decide from response codes elsewhere.
 
+**One dispatch per order.** `hooks.onRequest` saves `vendor_request` only on a pending order that has none, and
+throws otherwise, so nothing is sent without it. `OrderNotClaimableError` (already sent or settled) means skip:
+never refund on it. Any other failure there is before dispatch and is refunded.
+
 Every vendor interaction (payment reply, each lookup, or the transport error) is
 recorded in `orders.vendor_response`: the last one at the top level (`stage`, `attempt`,
 `responseCode`, `error`; the success payload once COMPLETED) and all of them, oldest
@@ -362,7 +366,8 @@ PENDING, never evidence that CoralPay has no record.
 each `PENDING_FULFILLMENT` + `DEBITED` order that was dispatched (`vendor_request`
 set) and untouched for 10 min (`RECHECK_INTERVAL_MINUTES`, CoralPay's advice), oldest first, and applies the result through
 `fulfillment/order-state.ts` (shared with `fulfill.ts` and the admin refund).
-Each order is claimed first by bumping `updated_at`, so overlapping runs ask only once. Orders held for review (`REVIEW_REQUIRED`)
+Each order is claimed first by bumping `updated_at`, so overlapping runs ask only once. It also refunds orders
+charged but never sent (no `vendor_request`, no `error_message`, same 10 min): `closeUnsentOrder()` first makes sending impossible. Orders held for review (`REVIEW_REQUIRED`)
 are not requeried again — they wait for an admin. Summary: `checked / completed / refunded /
 failedForReview / review / stillPending / errors`. Runs
 daily at 02:30 (Vercel Hobby allows only daily crons) and on demand via
@@ -398,6 +403,39 @@ requery failed), `REVERSAL_POLICY_UNCONFIRMED` (25 / unknown / conflicting).
 No override flag exists. Admin uid, basis and reason go to `error_message` and the
 refund transaction (`refund_<orderId>`, UNIQUE) via `reverse_subscription_debit`.
 
+**Gift cards and eSIMs (Sochitel)** — `utils/sochitel/`. REST API from https://clientportal.sochitel.com/apidoc.html
+(not the older v5 JSON API). `client.ts` signs every request (RSA-SHA256 over path, host, date, nonce,
+digest); `catalog.ts` works out products and prices; `storefront.ts` groups them for the pages;
+`response-classifier.ts` and `vend.ts` mirror CoralPay's.
+
+- **Not sold until configured:** all `SOCHITEL_*` settings (the rate is optional) and
+  `VOUCHER_ENCRYPTION_KEY`. No staging fallback, and a rate is never assumed.
+- **Pages:** `GET /api/gift-cards` (brands by section), `GET /api/gift-cards/:brand` (countries → cards),
+  `GET /api/esims` (countries → plans). Buy through `/api/checkout` with `planId` and the buyer's own
+  Nigerian mobile number as `targetIdentifier` (Sochitel requires a recipient).
+- **Brands:** only those in `GIFT_CARD_BRANDS`, keyed by Sochitel's brand id. Add one there, then sync.
+- **Dollar rate:** `exchange-rate.ts`. The nightly sync takes Frankfurter's rate and saves it in `usd_ngn_rates`
+  only if Currency API is within 3% and it moved at most 10%; otherwise the last good rate stays and the sync
+  reports an error. After 3 days without a confirmed rate nothing from Sochitel is listed or sold.
+  `SOCHITEL_USD_NGN_RATE` overrides it (also how to accept a real move of more than 10%).
+- **Price:** USD cost × rate × (1 + `SOCHITEL_MARGIN_PERCENT`), rounded up to a naira.
+  A card that takes any amount is listed at up to 8 round values, so every plan has a fixed price.
+- **Before charging:** still sold, price still right (else 409 and the new price is saved), and our
+  Sochitel balance covers the checkout (else 503).
+- **Buying:** `POST /transaction`, reference `RS` + order id in base 36, then lookups only. It is sent again
+  only after 108 (recipient has a purchase in progress) or 109 (congestion): nothing was bought then.
+  Errors their docs mark "no transaction created" and final failures → refunded. No reply, 9, 46, 104 →
+  PENDING. Success without a code, no record (18), and statuses the docs leave open
+  (1, 14, 15, 27, 41, 48, 50, 59, 71) → REVIEW_REQUIRED.
+- **Real replies differ from the docs:** the text is in `pin.instructions`, not the top-level field. An
+  eSIM's `pin.number` is only "See instructions"; `esim-details.ts` reads the LPA code from the text and
+  draws the QR code (Sochitel sends no image).
+- **Codes are cash:** `fulfillment_token` holds them encrypted (`utils/voucher-code.ts`, bound to the
+  order id). `pin` and `instructions` never reach `vendor_response` or logs. `GET /api/orders/:id`
+  returns `giftCard` or `esim` to the buyer only. `GET /api/transaction` rows carry `order_id` to open it.
+- **Catalogue:** `tasks/sync-sochitel-catalog.ts`, daily 02:15 UTC (`/api/cron/sync-sochitel`) or
+  `POST /api/admin/sync-sochitel`; run it after changing the rate or margin. No cashback rule = none.
+
 **Cashback** — `fulfillment/cashback.ts`, rates in the `cashback_rules` table (per
 `billers.slug` in lower case, optionally one plan; no rule = none). Paid only for COMPLETED +
 DEBITED orders: rate × order amount, rounded down to the kobo, capped. `orders.cashback_amount`:
@@ -420,7 +458,8 @@ A CoralPay HTTP error that carries its normal envelope (e.g. 404 + `25` on payme
 is returned as the response, not thrown. Lookup path follows the doc: `/transactions/payment-lookup/?…`.
 Other vendor errors surface as 502
 ("temporarily unavailable"). Billers, packages and customer lookups are cached;
-`processPayment` and `paymentLookup` never are — each call is financial.
+`processPayment` and `paymentLookup` never are — each call is financial, and they run one at a
+time per server instance because CoralPay answers 05 to parallel calls.
 
 **PalmPay** (`utils/palmpay/client.ts`) — signed RSA-SHA1 requests with an
 `Idempotency-Key`, 10s timeout, 3 retries with exponential backoff + jitter. 4xx is a
@@ -445,7 +484,8 @@ makes `GET /api/wallet` call `checkDeposits()`: PalmPay's order list, at most ev
 user, credited through the same schema and service. Testing only; production uses the webhook.
 
 **BVN** (`utils/bvn/verify.ts`) — BVN is SHA-256 hashed before storage; the raw value
-is never persisted. Max 2 user attempts, but `service_error` (including insufficient
+is never persisted. Both BVN routes run inside `withBvnClaim()` (`utils/bvn/claim.ts`, RPC `claim_bvn_check`): one
+check at a time per user and per BVN, max 2 attempts, and a BVN already linked to another account is a 409. Max 2 user attempts, but `service_error` (including insufficient
 merchant balance and any `OPEN_GW_*` gateway error) does **not** consume an attempt.
 `BVN_PRECHECK=off` lets `virtual-account/create` run without a verified BVN (PalmPay's
 check is down): the BVN goes straight to PalmPay, `AC100007` consumes an attempt, a BVN
@@ -459,7 +499,8 @@ already linked to another user's account is a 409, and the record stays `pending
 Nitro Unstorage on the `redis` mountpoint; Redis when `REDIS_URL` is set, in-memory
 otherwise, so nothing breaks locally. `getOrSet(key, fetcher, ttl)` never caches a
 thrown fetcher, and both read and write failures degrade to a direct fetch rather
-than erroring.
+than erroring. Each entry carries its own expiry, because the in-memory driver ignores TTLs. After changing
+plans or prices call `invalidateCatalogCache()`.
 
 TTLs: biller groups & billers 6h, packages 1h, subscription plans 15m, customer
 lookup 10m, cart validation 20m. Keys are built only through `cacheKeys.*`.
@@ -472,7 +513,7 @@ lookup 10m, cart validation 20m. Keys are built only through `cacheKeys.*`.
 PayTV, airtime & data, betting & lottery, transport & toll, education) into the
 local `billers` and `subscription_plans` tables. Each package is classified into a
 `ProductType` (`airtime | data | electricity | solar | paytv | betting | education |
-transport`) by `utils/catalog-taxonomy.ts` (unit-tested in `catalog-taxonomy.test.ts`);
+transport`, plus `giftcard | esim` from Sochitel) by `utils/catalog-taxonomy.ts` (unit-tested in `catalog-taxonomy.test.ts`);
 that list must match the `subscription_plans.product_type` CHECK constraint.
 CoralPay has no solar group: solar providers arrive inside `ELECTRIC_DISCOS` and
 `resolveBillerCategory()` moves any biller with "solar" in its slug or name, or listed
@@ -570,7 +611,7 @@ When adding a server route:
 
 1. Put the Zod schema in `shared/validations/` if the client validates the same shape;
    otherwise co-locate it at the top of the handler.
-2. Authenticate with the session-or-Bearer pattern above; add the 403 ownership check
+2. Authenticate with `requireUserId(event)`; add the 403 ownership check
    if the route takes a `userId`.
 3. Delegate real work to `server/utils/` — handlers stay thin.
 4. Return `apiResponse.*`; catch into `handleUtilityError`.
@@ -591,7 +632,9 @@ config load), `CORALPAY_USERNAME`, `CORALPAY_PASSWORD`, `PALMPAY_APP_ID`,
 `PALMPAY_BASE_URL`, `PALMPAY_PRIVATE_KEY`, `PALMPAY_PUBLIC_KEY`, `EASEID_BASE_URL`,
 `PAYSTACK_SECRET_KEY`, `NUXT_SITE_URL` (CSRF), `CLOUDINARY_CLOUD_NAME`,
 `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (avatars), optional `REDIS_URL`,
-`CRON_SECRET` (required on Vercel for the daily jobs),
+`CRON_SECRET` (required on Vercel for the daily jobs), gift cards and eSIMs: `SOCHITEL_BASE_URL`, `SOCHITEL_USER_ID`,
+`SOCHITEL_PRIVATE_KEY_BASE64`, `SOCHITEL_MARGIN_PERCENT`, optional `SOCHITEL_USD_NGN_RATE`, `VOUCHER_ENCRYPTION_KEY`
+(never change it once any are sold: saved codes become unreadable),
 `CORALPAY_SANDBOX_BASE_URL`, optional `CORALPAY_ENV` (`sandbox` default | `production`) and
 `CORALPAY_BASE_URL` (the prod URL, required when `CORALPAY_ENV=production`),
 `DATABASE_URL` (Drizzle migrations; direct/session connection).
