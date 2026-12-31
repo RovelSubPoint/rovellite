@@ -34,6 +34,10 @@ const supabase = {
         filters.push(o => o[col] === val)
         return query
       },
+      is: (col: keyof Order) => {
+        filters.push(o => (o[col] ?? null) === null)
+        return query
+      },
       not: (col: keyof Order) => {
         filters.push(o => o[col] !== null)
         return query
@@ -156,15 +160,26 @@ describe('reconcilePendingOrders', () => {
     assert.equal(summary.stillPending, 1)
   })
 
-  it('skips orders never dispatched, recently updated, or already settled', async () => {
+  it('skips orders held for an amount mismatch, recently updated, or already settled', async () => {
     orders = [
-      order('never-sent', { vendor_request: null }),
+      order('mismatch', { vendor_request: null, error_message: 'Debited amount does not match' }),
+      order('fresh-unsent', { vendor_request: null, updated_at: FRESH }),
       order('in-flight', { updated_at: FRESH }),
       order('done', { status: 'COMPLETED' }),
     ]
     const adapter = requeryAdapter({})
     const summary = await reconcilePendingOrders(supabase, {}, { CORALPAY: adapter })
     assert.equal(summary.checked, 0)
+    assert.deepEqual(adapter.requeried, [])
+  })
+
+  it('an order charged but never sent is refunded once, without asking the vendor', async () => {
+    orders = [order('unsent', { vendor_request: null })]
+    const adapter = requeryAdapter({})
+    const runs = await Promise.all([reconcilePendingOrders(supabase, {}, { CORALPAY: adapter }), reconcilePendingOrders(supabase, {}, { CORALPAY: adapter })])
+    assert.equal(runs[0].refunded + runs[1].refunded, 1)
+    assert.deepEqual(rpcCalls.map(c => c.args.p_order_id), ['unsent'])
+    assert.equal(orders[0]!.financial_status, 'REFUNDED')
     assert.deepEqual(adapter.requeried, [])
   })
 

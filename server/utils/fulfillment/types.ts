@@ -16,6 +16,9 @@ export type Supabase = ReturnType<typeof createAdminSupabaseClient>
  */
 export type VendStatus = 'SUCCESS' | 'PENDING' | 'FAILED' | 'REVIEW_REQUIRED'
 
+/** Which vendor call an answer belongs to: the purchase itself, or a later status check */
+export type VendStage = 'process-payment' | 'payment-lookup'
+
 export interface VendResult {
   status: VendStatus
   vendorTxId: string | null
@@ -28,7 +31,7 @@ export interface VendResult {
 
 /** One vendor exchange (reply or transport error), stored as orders.vendor_response */
 export interface VendorInteraction {
-  stage: 'process-payment' | 'payment-lookup'
+  stage: VendStage
   attempt?: number
   responseCode?: string
   message?: string
@@ -36,10 +39,14 @@ export interface VendorInteraction {
   error?: string
 }
 
-/** Persistence callbacks supplied by the orchestrator; best effort, never throw. */
+/** Persistence callbacks supplied by the orchestrator. */
 export interface VendHooks {
-  /** The exact request about to be sent (orders.vendor_request) */
+  /**
+   * Saves the exact request about to be sent (orders.vendor_request) and claims the
+   * order for it. Throws when it can't: the adapter must then send nothing.
+   */
   onRequest: (request: Record<string, Json>) => Promise<void>
+  /** Best effort, never throws */
   onVendorResponse: (interaction: VendorInteraction) => Promise<void>
 }
 

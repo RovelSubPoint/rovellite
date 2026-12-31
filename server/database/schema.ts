@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm'
-import { boolean, check, foreignKey, index, integer, jsonb, numeric, pgEnum, pgPolicy, pgTable, text, timestamp, unique, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
+import { boolean, check, date, foreignKey, index, integer, jsonb, numeric, pgEnum, pgPolicy, pgTable, text, timestamp, unique, uniqueIndex, uuid, varchar } from 'drizzle-orm/pg-core'
 
 export const bvnVerificationStatus = pgEnum('bvn_verification_status', ['pending', 'processing', 'verified', 'name_mismatch', 'bvn_invalid', 'service_error', 'failed'])
 export const orderStatus = pgEnum('order_status', ['PENDING_FULFILLMENT', 'COMPLETED', 'FAILED'])
@@ -126,7 +126,7 @@ export const subscriptionPlans = pgTable('subscription_plans', {
     name: 'subscription_plans_biller_id_fkey',
   }).onDelete('set null'),
   check('subscription_plans_price_check', sql`price >= (0)::numeric`),
-  check('subscription_plans_product_type_check', sql`product_type = ANY (ARRAY['airtime'::text, 'data'::text, 'electricity'::text, 'solar'::text, 'paytv'::text, 'betting'::text, 'education'::text, 'transport'::text])`),
+  check('subscription_plans_product_type_check', sql`product_type = ANY (ARRAY['airtime'::text, 'data'::text, 'electricity'::text, 'solar'::text, 'paytv'::text, 'betting'::text, 'education'::text, 'transport'::text, 'giftcard'::text, 'esim'::text])`),
 ]).enableRLS()
 
 export const virtualAccounts = pgTable('virtual_accounts', {
@@ -236,6 +236,8 @@ export const bvnVerifications = pgTable('bvn_verifications', {
   updatedAt: timestamp('updated_at', { withTimezone: true, mode: 'string' }).defaultNow(),
   failureReason: text('failure_reason'),
   status: bvnVerificationStatus().default('pending').notNull(),
+  // A BVN check is running until then; set by claim_bvn_check, cleared when it ends
+  claimedUntil: timestamp('claimed_until', { withTimezone: true, mode: 'string' }),
 }, table => [
   index('idx_bvn_verifications_status').using('btree', table.status.asc().nullsLast().op('enum_ops')),
   index('idx_bvn_verifications_user_id').using('btree', table.userId.asc().nullsLast().op('text_ops')),
@@ -297,6 +299,16 @@ export const cashbackRules = pgTable('cashback_rules', {
   check('cashback_rules_rate_check', sql`rate_percent > 0 AND rate_percent <= 100`),
   check('cashback_rules_max_check', sql`max_amount > 0`),
   check('cashback_rules_slug_check', sql`biller_slug = lower(biller_slug)`),
+]).enableRLS()
+
+// Confirmed naira per US dollar, newest last; prices gift cards and eSIMs (sochitel/exchange-rate.ts)
+export const usdNgnRates = pgTable('usd_ngn_rates', {
+  id: uuid().defaultRandom().primaryKey().notNull(),
+  rate: numeric({ precision: 12, scale: 4 }).notNull(),
+  sourceDate: date('source_date').notNull(),
+  confirmedAt: timestamp('confirmed_at', { withTimezone: true, mode: 'string' }).defaultNow().notNull(),
+}, () => [
+  check('usd_ngn_rates_rate_check', sql`rate > 0`),
 ]).enableRLS()
 
 export const auditPlanSnapshot = pgTable('audit_plan_snapshot', {

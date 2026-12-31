@@ -2,6 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "crons": [
     { "path": "/api/cron/sync-catalog", "schedule": "0 2 * * *" },
+    { "path": "/api/cron/sync-sochitel", "schedule": "15 2 * * *" },
     { "path": "/api/cron/reconcile-orders", "schedule": "30 2 * * *" }
   ]
 }

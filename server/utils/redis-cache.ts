@@ -41,6 +41,9 @@ function getCacheStorage() {
 
 // Generic Cache Helpers
 
+/** The expiry travels with the value: the in-memory driver ignores `ttl` and would keep it forever. */
+interface CacheEntry<T> { value: T, expiresAt: number }
+
 /**
  * Get a cached value, or execute the fetcher and cache the result.
  * Thread-safe: if the fetcher throws, nothing is cached.
@@ -53,9 +56,9 @@ export async function getOrSet<T>(
   const storage = getCacheStorage()
 
   try {
-    const cached = await storage.getItem<T>(key)
-    if (cached !== null && cached !== undefined) {
-      return cached
+    const cached = await storage.getItem<CacheEntry<T>>(key)
+    if (cached && cached.expiresAt > Date.now()) {
+      return cached.value
     }
   }
   catch (error) {
@@ -67,7 +70,8 @@ export async function getOrSet<T>(
 
   if (freshData !== undefined && freshData !== null) {
     try {
-      await storage.setItem(key, freshData as any, { ttl: ttlSeconds })
+      const entry: CacheEntry<T> = { value: freshData, expiresAt: Date.now() + ttlSeconds * 1000 }
+      await storage.setItem(key, entry, { ttl: ttlSeconds })
     }
     catch (error) {
       // Cache write failure — non-fatal, data is still returned
@@ -103,6 +107,11 @@ export async function invalidateCacheByPrefix(prefix: string): Promise<void> {
   catch (error) {
     console.warn('[redis-cache] Prefix invalidation error:', (error as Error).message)
   }
+}
+
+/** Clears everything that shows plans or their prices. Call it after changing either. */
+export async function invalidateCatalogCache(): Promise<void> {
+  await Promise.all(['billers', 'subscription-plans', PREFIX.CART_VALIDATION].map(invalidateCacheByPrefix))
 }
 
 /**

@@ -6,16 +6,19 @@ import { networkPrefixMismatch, normalizeNgMobile } from '#shared/validations/ph
 // Checkout Recipient — what a plan is bought for, checked BEFORE the debit RPC
 // so a bad recipient is a 400, not a vendor failure after the wallet was charged.
 
+/** billers.category values bought for a phone number. Sochitel requires one for every purchase. */
+const PHONE_CATEGORIES = new Set(['telco', 'giftcard', 'esim'])
+
 /**
  * Returns the target to store on the order and send to the vendor.
- * - Telco plans (airtime/data): a Nigerian mobile number in any common format
+ * - Telco plans (airtime/data), gift cards and eSIMs: a Nigerian mobile number in any common format
  *   (0803…, 803…, 234803…, +234803…), normalised to local `0803xxxxxxx`.
  *   Anything else is a 400. The network isn't checked: numbers are ported.
  * - Other plans (ISP accounts, meters, smartcards): passed through trimmed.
  */
 export function resolveCheckoutTarget(plan: Pick<CheckoutPlan, 'name' | 'billerCategory'>, target: string): string {
   const trimmed = target.trim()
-  if (plan.billerCategory !== 'telco')
+  if (!PHONE_CATEGORIES.has(plan.billerCategory ?? ''))
     return trimmed
 
   const phone = normalizeNgMobile(trimmed)

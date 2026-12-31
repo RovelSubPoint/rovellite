@@ -27,11 +27,6 @@ export interface ApiValidationErrorResponse extends ApiErrorResponse {
   errors: ApiValidationErrorItem[]
 }
 
-export type ApiResponse<T = unknown>
-  = | ApiSuccessResponse<T>
-    | ApiErrorResponse
-    | ApiValidationErrorResponse
-
 export const apiResponse = {
   success: <T>(data: T, message = 'Operation successful'): ApiSuccessResponse<T> => ({
     success: true,

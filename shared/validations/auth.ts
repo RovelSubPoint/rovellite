@@ -83,8 +83,6 @@ export const forgotPasswordSchema = z.object({
     .toLowerCase(),
 })
 
-export type ForgotPasswordInput = z.infer<typeof forgotPasswordSchema>
-
 // change password validation schema
 export const changePasswordSchema = z.object({
   currentPassword: z.string({ message: 'Current password is required' })
@@ -94,5 +92,3 @@ export const changePasswordSchema = z.object({
   message: 'New password must be different from your current password',
   path: ['newPassword'],
 })
-
-export type ChangePasswordInput = z.infer<typeof changePasswordSchema>

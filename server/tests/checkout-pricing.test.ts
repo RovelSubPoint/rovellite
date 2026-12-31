@@ -100,6 +100,11 @@ class Query {
     return this
   }
 
+  is(col: string) {
+    this.filters.push(r => (r[col] ?? null) === null)
+    return this
+  }
+
   neq(col: string, val: unknown) {
     this.filters.push(r => r[col] !== val)
     return this
@@ -146,7 +151,7 @@ class Query {
     const hits = this.rows().filter(r => this.filters.every(f => f(r))).slice(0, this.max)
     if (this.patch) {
       hits.forEach(r => Object.assign(r, this.patch))
-      return resolve({ data: null, error: null })
+      return resolve({ data: hits, error: null })
     }
     if (this.single_)
       return resolve(hits[0] ? { data: hits[0], error: null } : { data: null, error: { message: 'not found' } })
@@ -527,6 +532,22 @@ describe('mapDebitRpcError (RPC guards from migration 0005)', () => {
     assert.equal((mapDebitRpcError('Wallet not found for user') as any).statusCode, 404)
     assert.equal((mapDebitRpcError('Subscription plan is not active') as any).statusCode, 400)
     assert.equal((mapDebitRpcError('something else') as any).statusCode, 500)
+  })
+})
+
+describe('refusals from the debit function', () => {
+  it('a duplicate caught under the wallet lock reads the same as one caught earlier', async () => {
+    const { mapDebitRpcError } = await import('#server/utils/wallet')
+    const r = mapDebitRpcError('Duplicate pending order: 0f16ad10-4a79-4d20-8561-2aa9a15c0a50')
+    assert.deepEqual([r.statusCode, r.error], [409, 'DUPLICATE_PENDING_ORDER'])
+    assert.match(r.message, /order 0f16ad10-/)
+  })
+
+  it('a plan problem is not reported as a wallet problem', async () => {
+    const { mapDebitRpcError } = await import('#server/utils/wallet')
+    assert.equal(mapDebitRpcError('Subscription plan not found').message, 'Subscription plan not found')
+    assert.equal(mapDebitRpcError('Subscription plan is not active').message, 'Subscription plan is not active')
+    assert.equal(mapDebitRpcError('Wallet is not active').message, 'Wallet is not active')
   })
 })
 

@@ -77,8 +77,21 @@ export async function createRovelsubUserWallet(supabase: SupabaseClient<Database
   }
 }
 
+function duplicatePendingError(orderId: string) {
+  return apiResponse.error(
+    `You already have a pending order for this plan and number (order ${orderId}). Wait for it to finish, or confirm to buy it again.`,
+    409,
+    'DUPLICATE_PENDING_ORDER',
+  )
+}
+
+const DUPLICATE_PENDING_RPC_ERROR = /Duplicate pending order: ([\da-f-]+)/
+
 // Map RPC errors to standard user-facing API responses (prevents drift)
 export function mapDebitRpcError(message: string, fallbackMessage = 'Failed to process subscription checkout') {
+  const duplicateId = message.match(DUPLICATE_PENDING_RPC_ERROR)?.[1]
+  if (duplicateId)
+    return duplicatePendingError(duplicateId)
   // Pricing / idempotency guards inside the RPC (migration 0005). The API checks
   // the same rules first, so reaching these means a caller bypassed that check.
   if (message.includes('Idempotency key was already used')) {
@@ -94,17 +107,18 @@ export function mapDebitRpcError(message: string, fallbackMessage = 'Failed to p
   if (message.includes('Insufficient balance') || message.includes('Insufficient wallet balance')) {
     return apiResponse.error('Insufficient wallet balance for this subscription', 400)
   }
-  if (message.includes('Wallet not found') || message.includes('not found')) {
-    return apiResponse.error('Wallet not found for user', 404)
-  }
-  if (message.includes('Wallet is not active') || message.includes('not active')) {
-    return apiResponse.error('Wallet is not active', 400)
-  }
+  // Before the wallet checks below, which match any "not found" / "not active"
   if (message.includes('plan is not active') || message.includes('Plan is not active')) {
     return apiResponse.error('Subscription plan is not active', 400)
   }
   if (message.includes('Subscription plan not found') || message.includes('plan not found')) {
     return apiResponse.error('Subscription plan not found', 404)
+  }
+  if (message.includes('Wallet not found') || message.includes('not found')) {
+    return apiResponse.error('Wallet not found for user', 404)
+  }
+  if (message.includes('Wallet is not active') || message.includes('not active')) {
+    return apiResponse.error('Wallet is not active', 400)
   }
   return apiResponse.error(fallbackMessage, 500)
 }
@@ -119,7 +133,8 @@ export const DUPLICATE_PENDING_WINDOW_MINUTES = 10
 
 /**
  * Returns an error response when the user already has a recent pending order
- * for the same plan and target under a different key, else null.
+ * for the same plan and target under a different key, else null. An early answer that
+ * saves the vendor calls; the debit RPC repeats the check under the wallet lock.
  */
 async function checkDuplicatePendingOrder(
   supabase: SupabaseClient<Database>,
@@ -154,11 +169,7 @@ async function checkDuplicatePendingOrder(
   }
 
   console.warn(JSON.stringify({ event: 'checkout.duplicate_pending_blocked', userId, planId, pendingOrderId: pending.id }))
-  return apiResponse.error(
-    `You already have a pending order for this plan and number (order ${pending.id}). Wait for it to finish, or confirm to buy it again.`,
-    409,
-    'DUPLICATE_PENDING_ORDER',
-  )
+  return duplicatePendingError(pending.id)
 }
 
 /** True when this key already has an order: a replay charges nothing, so it needs no vendor check. */
@@ -247,7 +258,7 @@ export async function debitRovelsubUserWallet(
     if (!await isReplay(supabase, validatedIdempotencyKey))
       await assertVendorAccepts(supabase, [{ plan, target: validatedTarget, amount: validatedAmount }])
 
-    const { data, error: rpcError } = await supabase.rpc(
+    const { data, error: rpcError } = await (supabase as SupabaseClient).rpc( // untyped until p_duplicate_window_minutes is in the generated types
       'process_subscription_debit',
       {
         p_user_id: validatedUserId,
@@ -255,6 +266,7 @@ export async function debitRovelsubUserWallet(
         p_idempotency_key: validatedIdempotencyKey,
         p_target: validatedTarget,
         p_amount: validatedAmount,
+        p_duplicate_window_minutes: options.allowDuplicatePending ? null : DUPLICATE_PENDING_WINDOW_MINUTES,
       },
     )
 
@@ -386,6 +398,7 @@ export async function debitRovelsubCartCheckout(
   masterIdempotencyKey: string,
   items: CartCheckoutItem[],
   clientTotal: number,
+  options: { allowDuplicatePending?: boolean } = {},
 ) {
   try {
     const {
@@ -456,12 +469,13 @@ export async function debitRovelsubCartCheckout(
     if (!priorOrders?.length)
       await assertVendorAccepts(supabase, validatedItems.map(item => ({ plan: plans.get(item.plan_id)!, target: item.target, amount: item.amount })))
 
-    const { data, error: rpcError } = await supabase.rpc(
+    const { data, error: rpcError } = await (supabase as SupabaseClient).rpc( // untyped, as above
       'process_cart_checkout',
       {
         p_user_id: validatedUserId,
         p_items: validatedItems,
         p_master_idempotency_key: validatedKey,
+        p_duplicate_window_minutes: options.allowDuplicatePending ? null : DUPLICATE_PENDING_WINDOW_MINUTES,
       },
     )
 

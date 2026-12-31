@@ -287,6 +287,17 @@ export async function customerLookup(
   }
 }
 
+/**
+ * Runs payment calls one after another within this server instance. CoralPay answers 05 to
+ * parallel requests, so the items of one cart, sent together, could end up unconfirmed.
+ */
+let lastTransaction: Promise<unknown> = Promise.resolve()
+function oneAtATime<T>(call: () => Promise<T>): Promise<T> {
+  const run = lastTransaction.then(call)
+  lastTransaction = run.catch(() => {})
+  return run
+}
+
 // Process Payment
 
 /**
@@ -305,10 +316,10 @@ export async function processPayment(
   getCoralPayConfig()
 
   try {
-    return await coralPayFetch<CoralPayTransactionData>(
+    return await oneAtATime(() => coralPayFetch<CoralPayTransactionData>(
       '/transactions/process-payment',
       { method: 'POST', body: validated, timeout: 30000 },
-    )
+    ))
   }
   catch (error) {
     throw new CoralPayOutcomeUnknownError(validated.paymentReference, { cause: error })
@@ -334,7 +345,7 @@ export async function paymentLookup(query: {
     params.append('transactionId', validated.transactionId)
 
   // Path exactly as VAS API v1.9.3 writes it: trailing slash before the query
-  return coralPayFetch<CoralPayTransactionData>(
+  return oneAtATime(() => coralPayFetch<CoralPayTransactionData>(
     `/transactions/payment-lookup/?${params.toString()}`,
-  )
+  ))
 }

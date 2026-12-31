@@ -6,9 +6,13 @@
 // and should be refunded. That replaces VAS API v1.9.3 p.20 for 06 only: 00, 09,
 // 68, 25 and 96 are still never refunded (a 96 has been seen to become 00 seconds
 // later; for 25 CoralPay wants the payment reference before any refund).
+//
+// Sochitel: FAILED means their docs say no transaction was created, or that it
+// ended in a final failure. Codes their docs leave open are REVIEW_REQUIRED
+// (sochitel/response-classifier.ts).
 import type { VendStatus } from './types'
 
-/** Vendor outcomes that authorize a refund. Never add one CoralPay has not confirmed in writing. */
+/** Vendor outcomes that authorize a refund. Never add one the vendor has not confirmed in writing. */
 export const REVERSIBLE_VENDOR_OUTCOMES: readonly VendStatus[] = ['FAILED']
 
 export type RefundBasis = 'NOT_DISPATCHED' | 'VENDOR_FAILED'
@@ -46,6 +50,6 @@ export function decideReversal(
     default:
       return reversibleOutcomes.includes(input.outcome)
         ? { allowed: true, basis: 'VENDOR_FAILED' }
-        : { allowed: false, code: 'REVERSAL_POLICY_UNCONFIRMED', reason: 'CoralPay has not confirmed in writing that this outcome may be reversed' }
+        : { allowed: false, code: 'REVERSAL_POLICY_UNCONFIRMED', reason: 'The vendor has not confirmed in writing that this outcome may be reversed' }
   }
 }

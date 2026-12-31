@@ -16,10 +16,12 @@ export const PENDING_RECONCILIATION_MESSAGE = 'Vendor outcome unknown; awaiting 
  */
 async function markOrderCompleted(supabase: Supabase, orderId: string, result: VendResult): Promise<void> {
   const replies = await loadVendorReplies(supabase, orderId)
-  const { error: updateError } = await supabase
+  const { data: completed, error: updateError } = await supabase
     .from('orders')
     .update({
       status: 'COMPLETED',
+      // Delivered, so no longer held for review (pending orders are never REFUNDED)
+      financial_status: 'DEBITED',
       vendor_response: replies.length > 0 ? { ...result.raw, replies } : result.raw,
       vendor_tx_id: result.vendorTxId,
       fulfillment_token: result.token,
@@ -27,11 +29,15 @@ async function markOrderCompleted(supabase: Supabase, orderId: string, result: V
     })
     .eq('id', orderId)
     .eq('status', 'PENDING_FULFILLMENT')
+    .select('id')
 
   if (updateError) {
     console.error('[fulfillment] Failed to update order to COMPLETED:', updateError.message)
     throw updateError
   }
+  // Another check completed it first (fine), or it was refunded and the vendor delivered after all
+  if (!completed?.length)
+    console.error(JSON.stringify({ level: 'error', event: 'fulfillment.delivered_after_settled', orderId }))
 }
 
 /** Leaves the order PENDING_FULFILLMENT, flagged for reconciliation (bumps updated_at). */
@@ -67,6 +73,24 @@ async function markForReview(supabase: Supabase, orderId: string, result: VendRe
   if (error) {
     console.error('[fulfillment] Failed to mark order for review:', { orderId, error: error.message })
   }
+}
+
+/**
+ * Closes a pending order that was never sent to the vendor, so it can be refunded. In one
+ * step: once this returns true, onRequest can no longer claim the order and send it.
+ * Until the refund goes through it is held for an admin (FAILED + REVIEW_REQUIRED).
+ */
+export async function closeUnsentOrder(supabase: Supabase, orderId: string): Promise<boolean> {
+  const { data, error } = await supabase
+    .from('orders')
+    .update({ status: 'FAILED', financial_status: 'REVIEW_REQUIRED', error_message: 'Never sent to the vendor; refund pending', updated_at: new Date().toISOString() })
+    .eq('id', orderId)
+    .eq('status', 'PENDING_FULFILLMENT')
+    .is('vendor_request', null)
+    .select('id')
+  if (error)
+    throw new Error(`Could not close unsent order ${orderId}: ${error.message}`)
+  return (data?.length ?? 0) > 0
 }
 
 /**
@@ -114,18 +138,34 @@ export async function rollbackOrder(
   }
 }
 
+/** The order was already sent to the vendor, or is settled: send nothing, and never refund on this. */
+export class OrderNotClaimableError extends Error {
+  override name = 'OrderNotClaimableError'
+}
+
 /**
  * Persistence hooks for a vendor adapter: the request before dispatch, and
  * every vendor exchange whatever its outcome: the latest at the top level of
- * vendor_response, all of them in its `replies`. Best effort: failed writes are logged, never thrown.
+ * vendor_response, all of them in its `replies`.
+ *
+ * onRequest is the claim that makes a purchase go out once: it succeeds only for a pending
+ * order with no vendor_request yet. It throws otherwise, because an order sent without that
+ * record looks "never sent" and could be refunded after delivery. Failed reply writes are only logged.
  */
 export function orderVendHooks(supabase: Supabase, orderId: string): VendHooks {
   return {
     async onRequest(request) {
-      const { error } = await supabase.from('orders').update({ vendor_request: request }).eq('id', orderId)
-      if (error) {
-        console.error('[fulfillment] Failed to save vendor request:', { orderId, error: error.message })
-      }
+      const { data: claimed, error } = await supabase
+        .from('orders')
+        .update({ vendor_request: request })
+        .eq('id', orderId)
+        .eq('status', 'PENDING_FULFILLMENT')
+        .is('vendor_request', null)
+        .select('id')
+      if (error)
+        throw new Error(`Could not save the vendor request: ${error.message}`)
+      if (!claimed?.length)
+        throw new OrderNotClaimableError(`Order ${orderId} was already sent or settled`)
     },
     async onVendorResponse(interaction: VendorInteraction) {
       const vendorResponse = {

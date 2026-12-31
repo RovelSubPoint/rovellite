@@ -1,7 +1,7 @@
 import admin from 'firebase-admin'
 import { defineEventHandler } from 'h3'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { clearFirebaseSessionCookie } from '#server/utils/session'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
@@ -16,13 +16,7 @@ import { createAdminSupabaseClient } from '#server/utils/supabase'
 export default defineEventHandler(async (event) => {
   try {
     // Authenticate via session cookie or Bearer token
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!userId) {
-      return apiResponse.error('Authentication is required to delete your account', 401)
-    }
+    const userId = await requireUserId(event)
 
     const adminSupabase = createAdminSupabaseClient()
 

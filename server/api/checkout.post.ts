@@ -1,12 +1,15 @@
+import type { H3Event } from 'h3'
 import type { CartCheckoutItem } from '#server/utils/wallet'
-import { defineEventHandler, readBody } from 'h3'
+import { defineEventHandler, readBody, setResponseStatus } from 'h3'
 import { z } from 'zod'
 import { fulfillOrder } from '#server/tasks/fulfill'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
+import { checkoutSubscription } from '#server/utils/checkout-subscription'
 import { handleUtilityError } from '#server/utils/error-handler'
+import { runInBackground } from '#server/utils/run-in-background'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
-import { debitRovelsubCartCheckout, debitRovelsubUserWallet } from '#server/utils/wallet'
+import { debitRovelsubCartCheckout } from '#server/utils/wallet'
 
 // Validation Schemas
 // Cart item — represents a single bill/airtime/utility product from the cart
@@ -75,19 +78,17 @@ export default defineEventHandler(async (event) => {
     const payload = checkoutSchema.parse(body)
 
     // Authenticate user via session context or Bearer token
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!userId) {
-      return apiResponse.error('Authentication is required to perform checkout', 401)
-    }
+    const userId = await requireUserId(event)
 
     const adminSupabase = createAdminSupabaseClient()
 
     // Subscription Plan Checkout
     if (payload.subscriptionPlanId) {
-      return await handleSubscriptionCheckout(event, adminSupabase, userId, payload)
+      return await checkoutSubscription(event, adminSupabase, userId, {
+        ...payload,
+        subscriptionPlanId: payload.subscriptionPlanId,
+        targetIdentifier: payload.targetIdentifier!, // required with a plan by the schema
+      }, 'Checkout order accepted. Fulfillment in progress.')
     }
 
     // General Cart Checkout
@@ -98,116 +99,20 @@ export default defineEventHandler(async (event) => {
   }
 })
 
-// Subscription Checkout Handler
-async function handleSubscriptionCheckout(
-  event: any,
-  supabase: ReturnType<typeof createAdminSupabaseClient>,
-  userId: string,
-  payload: any,
-) {
-  // The wallet service resolves the authoritative amount (plan price for fixed
-  // plans, validated customer amount for variable plans) BEFORE debiting.
-  const result = await debitRovelsubUserWallet(
-    supabase,
-    userId,
-    payload.subscriptionPlanId,
-    payload.idempotencyKey,
-    payload.targetIdentifier,
-    payload.amount,
-    { allowDuplicatePending: payload.confirmDuplicate === true },
-  )
-
-  if (!result.success) {
-    event.node.res.statusCode = result.statusCode || 400
-    return result
-  }
-
-  const orderResult = result.data as Record<string, unknown>
-  // The one amount used for the debit, the order, fulfillment and the response
-  const finalAmount = Number(orderResult.validated_amount)
-  // The recipient as validated and stored on the order (telco numbers normalised)
-  const finalTarget = String(orderResult.validated_target)
-
-  // If this was a duplicate idempotency key, return the existing order
-  if (orderResult.already_processed) {
-    return apiResponse.success(
-      {
-        orderId: orderResult.order_id,
-        status: orderResult.status,
-        amount: finalAmount,
-        alreadyProcessed: true,
-      },
-      'Order was already processed (idempotency)',
-    )
-  }
-
-  // Dispatch background fulfillment
-  const fulfillmentPromise = fulfillOrder(supabase, {
-    orderId: orderResult.order_id as string,
-    userId,
-    planId: payload.subscriptionPlanId,
-    targetIdentifier: finalTarget,
-    amount: finalAmount,
-    serviceProvider: orderResult.service_provider as string,
-    planName: orderResult.plan_name as string,
-  })
-
-  if (typeof event.waitUntil === 'function') {
-    event.waitUntil(fulfillmentPromise)
-  }
-  else {
-    fulfillmentPromise.catch((error: any) => {
-      // console.error('[checkout] Background fulfillment error:', error)
-      handleUtilityError(error, 'Failed to process checkout')
-    })
-  }
-
-  // Return 202 Accepted immediately
-  event.node.res.statusCode = 202
-
-  return apiResponse.success(
-    {
-      orderId: orderResult.order_id,
-      status: 'PENDING_FULFILLMENT',
-      amount: finalAmount,
-      planName: orderResult.plan_name,
-      serviceProvider: orderResult.service_provider,
-      targetIdentifier: finalTarget,
-      // Soft hint (never blocks): the number's prefix belongs to another network
-      networkWarning: orderResult.network_warning ?? null,
-    },
-    'Checkout order accepted. Fulfillment in progress.',
-  )
-}
-
 // General Cart Checkout Handler
 
 async function handleCartCheckout(
-  event: any,
+  event: H3Event,
   supabase: ReturnType<typeof createAdminSupabaseClient>,
   userId: string,
-  payload: any,
+  payload: z.infer<typeof checkoutSchema>,
 ) {
-  const cartItems = payload.cartItems as Array<{
-    productId: string | number
-    productName: string
-    amount: number
-    billerId: string | number
-    customerReference: string
-  }>
-
-  // console.info('[checkout] Processing cart checkout:', {
-  //   userId,
-  //   itemCount: cartItems.length,
-  //   totalAmount: payload.totalAmount,
-  //   idempotencyKey: payload.idempotencyKey,
-  // })
+  const cartItems = payload.cartItems!
 
   // Zod UUID validation for each item (cheap sanity check)
   for (const item of cartItems) {
     const isUuid = z.uuid().safeParse(String(item.productId)).success
     if (!isUuid) {
-      // console.error('[checkout] Invalid product ID format (not UUID):', item.productId)
       return apiResponse.error(
         `Product ID "${item.productId}" for "${item.productName}" is not a valid UUID format. All digital plans/subscriptions must use valid UUIDs.`,
         400,
@@ -231,11 +136,12 @@ async function handleCartCheckout(
     userId,
     payload.idempotencyKey,
     items,
-    payload.totalAmount,
+    payload.totalAmount!, // required with a cart by the schema
+    { allowDuplicatePending: payload.confirmDuplicate === true },
   )
 
   if (!result.success) {
-    event.node.res.statusCode = result.statusCode || 400
+    setResponseStatus(event, result.statusCode || 400)
     return result
   }
 
@@ -244,41 +150,18 @@ async function handleCartCheckout(
 
   // Dispatch background fulfillments ONLY now that checkout debit has fully succeeded.
   // `held` orders recorded an amount that differs from the validated price — never fulfil those.
-  const fulfillmentPromises: Promise<void>[] = []
-
   for (const order of orders) {
-    if (!order.already_processed && !order.held) {
-      const promise = fulfillOrder(supabase, {
-        orderId: order.order_id as string,
-        userId,
-        planId: items.find(i => i.idempotency_key === order.idempotency_key)?.plan_id || '',
-        targetIdentifier: order.target as string,
-        amount: order.amount as number,
-        serviceProvider: order.service_provider as string,
-        planName: order.plan_name as string,
-      })
-      fulfillmentPromises.push(promise)
-    }
-  }
-
-  if (fulfillmentPromises.length > 0) {
-    const batchPromise = Promise.allSettled(fulfillmentPromises).then((results) => {
-      const failed = results.filter(r => r.status === 'rejected')
-      if (failed.length > 0) {
-        // console.error(`[checkout] ${failed.length}/${results.length} fulfillments failed`)
-        return apiResponse.error('Failed to process checkout', 500)
-      }
-    })
-
-    if (typeof event.waitUntil === 'function') {
-      event.waitUntil(batchPromise)
-    }
-    else {
-      batchPromise.catch((error: any) => {
-        // console.error('[checkout] Batch fulfillment error:', err)
-        handleUtilityError(error, 'Failed to process checkout')
-      })
-    }
+    if (order.already_processed || order.held)
+      continue
+    runInBackground(event, 'fulfillment', fulfillOrder(supabase, {
+      orderId: order.order_id as string,
+      userId,
+      planId: items.find(i => i.idempotency_key === order.idempotency_key)?.plan_id || '',
+      targetIdentifier: order.target as string,
+      amount: order.amount as number,
+      serviceProvider: order.service_provider as string,
+      planName: order.plan_name as string,
+    }))
   }
 
   // A full replay of an earlier cart: nothing was charged or dispatched now.
@@ -287,7 +170,7 @@ async function handleCartCheckout(
   const replayed = checkoutResult.already_processed
 
   // Return 202 Accepted with all order IDs (200 for a replay)
-  event.node.res.statusCode = replayed ? 200 : 202
+  setResponseStatus(event, replayed ? 200 : 202)
 
   return apiResponse.success(
     {

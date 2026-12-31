@@ -166,6 +166,27 @@ describe('classifyCoralPayResponse (VAS API v1.9.3)', () => {
 })
 
 describe('processPayment', () => {
+  it('sends payments one at a time: CoralPay rejects parallel calls', async () => {
+    const mocked = g.$fetch
+    let active = 0
+    let most = 0
+    let failed = false
+    g.$fetch = async () => {
+      most = Math.max(most, ++active)
+      await new Promise(resolve => setImmediate(resolve))
+      active--
+      if (!failed) {
+        failed = true
+        throw new Error('timeout') // a failed call must not block the next ones
+      }
+      return { error: false, status: 'success', message: '', responseCode: '09', responseData: {} }
+    }
+    const results = await Promise.allSettled([1, 2, 3].map(n => processPayment({ ...PAYMENT, paymentReference: `ref_${n}` })))
+    g.$fetch = mocked
+    assert.equal(most, 1)
+    assert.deepEqual(results.map(r => r.status), ['rejected', 'fulfilled', 'fulfilled'])
+  })
+
   it('sends a Basic-auth POST to /transactions/process-payment', async () => {
     replies = [reply('00')]
     const res = await processPayment(PAYMENT)

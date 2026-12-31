@@ -19,10 +19,13 @@ g.fetch = async () => new Response(JSON.stringify(reply), { status: 200 })
 
 let saved: Record<string, any> | null
 const supabase = {
+  // Mirrors claim_bvn_check for a single user
+  rpc: async () => ({ data: { result: (saved?.attempt_count ?? 0) >= 2 && saved?.status !== 'verified' ? 'MAX_ATTEMPTS' : 'OK', status: saved?.status ?? 'pending', attempts: saved?.attempt_count ?? 0 }, error: null }),
   from: (table: string) => {
     const query = {
       select: () => query,
       eq: () => query,
+      update: () => ({ eq: async () => ({ error: null }) }),
       single: async () => ({ data: table === 'users' ? { full_name: 'Ada Obi' } : saved, error: null }),
       upsert: async (row: Record<string, any>) => {
         saved = row
@@ -65,6 +68,14 @@ describe('verifyBvn', () => {
     const result = await verify({ respCode: '99120020', respMsg: 'Invalid BVN' })
     assert.equal(result.error, 'BVN_INVALID')
     assert.equal(saved?.attempt_count, 1)
+  })
+
+  it('after two failed attempts EaseID is not asked again; a verified user is not asked either', async () => {
+    saved = { status: 'bvn_invalid', attempt_count: 2 }
+    assert.equal((await verify({ respCode: '00000000', data: { nameMatchRlt: 'Exactly Match' } })).error, 'MAX_ATTEMPTS_EXCEEDED')
+    saved = { status: 'verified', attempt_count: 2 }
+    assert.equal((await verify({ respCode: '99120020', respMsg: 'Invalid BVN' })).success, true)
+    assert.equal(saved?.status, 'verified')
   })
 
   it('a name mismatch costs an attempt; a match verifies', async () => {
