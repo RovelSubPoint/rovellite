@@ -2,7 +2,7 @@ import admin from 'firebase-admin'
 import { defineEventHandler, readBody } from 'h3'
 import { changePasswordSchema } from '~~/shared/validations/auth'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAndSetFirebaseSessionCookie } from '#server/utils/session'
 
@@ -16,13 +16,7 @@ const BAD_CREDENTIAL_CODES = new Set([
 export default defineEventHandler(async (event) => {
   try {
     // Authenticate via session cookie or Bearer token
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!userId) {
-      return apiResponse.error('Authentication is required to change your password', 401)
-    }
+    const userId = await requireUserId(event)
 
     const body = await readBody(event)
     const { currentPassword, newPassword } = changePasswordSchema.parse(body)

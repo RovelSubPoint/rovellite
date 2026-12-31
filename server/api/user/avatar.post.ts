@@ -1,6 +1,6 @@
 import { defineEventHandler, readMultipartFormData } from 'h3'
 import { apiResponse } from '#server/utils/api-response'
-import { verifyAuthToken } from '#server/utils/auth-verifier'
+import { requireUserId } from '#server/utils/auth-verifier'
 import { uploadImageToCloudinary } from '#server/utils/cloudinary'
 import { handleUtilityError } from '#server/utils/error-handler'
 import { createAdminSupabaseClient } from '#server/utils/supabase'
@@ -14,13 +14,7 @@ const MAX_FILE_SIZE_BYTES = 2 * 1024 * 1024
 export default defineEventHandler(async (event) => {
   try {
     // Authenticate via session cookie or Bearer token
-    const userId
-      = event.context.user?.uid
-        || (await verifyAuthToken(event)).decodedToken.uid
-
-    if (!userId) {
-      return apiResponse.error('Authentication is required to upload an avatar', 401)
-    }
+    const userId = await requireUserId(event)
 
     const formData = await readMultipartFormData(event)
 

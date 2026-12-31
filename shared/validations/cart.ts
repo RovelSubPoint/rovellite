@@ -23,5 +23,3 @@ export const updateCartItemSchema = z
       message: 'At least one field (targetIdentifier or amount) must be provided for update',
     },
   )
-
-export type UpdateCartItemInput = z.infer<typeof updateCartItemSchema>
