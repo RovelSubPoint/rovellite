@@ -78,6 +78,34 @@
       "when": 1798536219137,
       "tag": "0010_order_cashback",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798744545397,
+      "tag": "0011_sochitel_product_types",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798744906499,
+      "tag": "0012_usd_ngn_rates",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798745943710,
+      "tag": "0013_bvn_claimed_until",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798745944475,
+      "tag": "0014_duplicate_and_bvn_guards",
+      "breakpoints": true
     }
   ]
 }
